@@ -2,33 +2,34 @@
 
 [![Platform](https://img.shields.io/badge/Platform-Tampermonkey%20%7C%20Violentmonkey-green.svg)]()
 [![Status](https://img.shields.io/badge/Status-Active-brightgreen.svg)]()
+[![Version](https://img.shields.io/badge/Version-V1.1-blue.svg)]()
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 
 > 专为 **全国高校教师网络培训中心平台（aigc.enetedu.com）** 打造的全自动学习播放增强脚本。  
-> 解决切屏暂停、多标签冲突、无法跨课连播、后台休眠停播等痛点，助力高校教师高效完成专题培训与学时累积。
+> 解决切屏/切其他应用暂停、后台视频解码被浏览器挂起、多标签冲突、无法跨课连播等痛点，助力高校教师高效完成专题培训与学时累积。
 
 ---
 
-## 🌟 核心突破与亮点
+## 🌟 V1.1 核心突破与后台持久播放机制解析
 
-### 1. 彻底解除切屏/失焦暂停（真·后台运行）
-- **底层监听阻断**：在 `document-start` 阶段重写 `EventTarget.prototype.addEventListener`，直接剔除平台向 `window` 与 `document` 注册的 `visibilitychange`、`webkitvisibilitychange`、`blur`、`focusout`、`pagehide` 等监听器。
-- **捕获阶段双重防御**：在顶层事件捕获阶段主动拦截并销毁失焦与切屏事件，阻断一切潜在监控脚本。
-- **状态属性覆写**：全局覆写 `document.hidden = false`、`document.visibilityState = 'visible'` 与 `document.hasFocus = () => true`，页面永远认为自身处于前台聚焦状态。
-- **非用户暂停拦截**：深度接管 `HTMLMediaElement.prototype.pause`，仅允许用户手动点击暂停或播放自然结束时的 pause 调用，彻底免疫由于窗口切走引发的代码级强制暂停。
+### 1. 为什么之前切换到其他应用后台会停播？（技术根因与破解）
+- **Chromium 原生底层视频遮挡挂起机制 (`WebMediaPlayerImpl::OnBecameOccluded`)**：
+  在 Chromium（Chrome / Edge）内核中，当用户切换到其他应用（如微信、Word、VSCode 等），浏览器窗口失去焦点或被其他全屏/最大化窗口遮挡（Occluded）。  
+  如果此时视频设置了 `video.muted = true`（或音量为 0），Chromium 会判定该视频既看不见又听不见，**内核层面直接暂停视频帧解码并挂起播放管线**！
+- **V1.1 独创【Web Audio 软静音】破局**：
+  - 脚本彻底抛弃会导致浏览器判定为静音的 `video.muted = true`，**保持视频原生为 `unmuted`（播放状态）**。
+  - 使用 Web Audio API 的 `AudioContext` 将视频音频图层接入 `GainNode`，在音频输出前将增益衰减为 `0.0`。
+  - **成果**：在浏览器与系统内核看来，当前标签页拥有活跃的媒体音频输出（标签页带 🔊 标识），享有最高级别的后台多媒体播放优先级，**Chromium 彻底豁免后台休眠与视频挂起**；同时物理扬声器 100% 完全静音！
 
-### 2. Chromium 后台睡眠防降频（Web Audio 极微音频保活）
-- Chromium / 现代浏览器会对长时间置于后台的标签页进行 CPU 节流、定时器降频（Timer Throttling）甚至挂起媒体管线。
-- 助手内置轻量 Web Audio API 振荡器（振幅设为 `0.00001`，完全人耳不可听），激活浏览器的媒体后台保活机制，**确保后台、最小化窗口、分屏办公、全屏玩游戏或打字时，视频播放与学时心跳上报永不中断**。
+### 2. 独立 Web Worker 后台时钟守护（彻底免疫浏览器定时器降频）
+- 现代浏览器对后台非活动窗口的 `setInterval` 与 `setTimeout` 存在深度降频惩罚（降频至 1 秒甚至 1 分钟/次），导致后台监控失效。
+- 助手使用独立线程的 **Web Worker 产生不受控高频时钟**（每 400ms 一次 tick）。由于 Worker 运行在独立系统线程，绝不会受浏览器后台节流影响，确保小节播完判定、卡顿踢活与连播跳转瞬间响应。
 
-### 3. 多标签页冲突隔离（BroadcastChannel 独立化）
-- 官方平台在客户端使用了 `BroadcastChannel("video-playback")` 通信机制，一旦在同一浏览器打开多个标签页或同时播放，会跨标签触发 `"已有浏览器标签正在播放，当前视频已暂停"` 并强制掐断播放。
-- 助手动态拦截 `window.BroadcastChannel`，为各标签分配独立隔离频道，从底层解除多标签页互踢限制，支持多页面并行学习。
+### 3. 系统级屏幕常亮锁（Screen WakeLock API）
+- 内置 `navigator.wakeLock` 机制，在播放期间持续申请屏幕常亮唤醒锁，防止电脑因长时间在后台运行而进入系统休眠或锁屏。
 
-### 4. 单课内小节自动连播（Auto-Next）
-- 实时侦测视频播放进度与 `ended` 事件。
-- 视频学满（进度达到 99.2% 或自然播放完毕）后，预留 1.5 秒缓冲时间确保官方客户端调用 `courseLearning.create` 完成有效学时心跳上报。
-- 自动定位并点击下一小节 `button[data-lesson-index]`，自动无缝启动下一集播放。
+### 4. 📺 一键画中画小窗支持（系统级浮窗置顶）
+- 控制面板新增 **「📺 画中画」** 按钮，支持一键将视频拉出为桌面置顶小窗，即使在全屏游戏、编程或码字时，也享有操作系统最高级别的图形渲染优先级。
 
 ### 5. 跨课程全自动连播（Cross-Course Auto-Play）
 - 针对用户指定的专题页面（如 `https://aigc.enetedu.com/courses/detail/?id=future-teacher-topic-180201`）：
@@ -48,9 +49,9 @@
   - 显示当前专题/课程标题、小节序号与实时播放百分比。
   - 播放/暂停一键切换（与防切屏互不冲突）。
   - 倍速调节（支持 `1.0x`、`1.25x`、`1.5x`、`2.0x` 快捷键及自由小数输入）。
-  - 小节连播开关、跨课连播开关、静音开关。
+  - 小节连播开关、跨课连播开关、软静音开关、画中画切换。
   - 下一小节 / 下一课程手动快捷跳转。
-  - 绿灯指示当前「防切屏」与「WebAudio 保活」运行状态。
+  - 状态指示：“● 软静音防挂起激活”、“● Worker时钟守护中”。
 
 ---
 
