@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         全国高校网培/AIGC赋能高教 - 学习播放助手(V1.1)
+// @name         全国高校网培/AIGC赋能高教 - 学习播放助手(V1.2)
 // @namespace    https://github.com/Simple53/enetHelper
-// @version      1.1.0
-// @description  专为全国高校教师网络培训中心平台(aigc.enetedu.com)打造的高效播放助手：彻底解除切屏/失焦暂停、WebAudio软静音防Chromium挂起、独立Worker时钟防后台降频、多标签页防冲突、画中画支持、小节自动连播、跨课程全自动连播与优雅可拖拽悬浮控制面板
+// @version      1.2.0
+// @description  专为全国高校教师网络培训中心平台(aigc.enetedu.com)打造的高效播放助手：彻底解除切屏/失焦暂停、WebAudio软静音防Chromium挂起、独立Worker时钟防后台降频、多标签页防冲突、画中画支持、小节自动连播、跨课程全自动连播、一键导出所有课程官方结构化大纲与核心问答题库(Markdown/JSON)
 // @author       Simple53
 // @match        *://aigc.enetedu.com/*
 // @match        *://*.enetedu.com/*
@@ -12,7 +12,7 @@
 
 (function () {
     'use strict';
-    console.log("[enetHelper V1.1] 全国高校教师网培学习播放助手已启动(强化后台持久播放版)...");
+    console.log("[enetHelper V1.2] 全国高校教师网培学习播放助手已启动(含全课程大纲与题库导出)...");
 
     // =========================================================================
     // 0. 主页面上下文核心注入：从底层彻底阻断切屏暂停 + 多窗口冲突 + 后台保活
@@ -45,11 +45,9 @@
 
         EventTarget.prototype.addEventListener = function (type, listener, options) {
             if (BLOCKED_DOC_WIN_EVENTS[type] && (this === window || this === document || this === document.documentElement || this === document.body)) {
-                // 拦截平台试图监听切屏/失焦的代码
                 return;
             }
             if (type === 'storage' && this === window) {
-                // 拦截跨标签页 storage 同步暂停
                 return;
             }
             return origAddEventListener.apply(this, arguments);
@@ -102,10 +100,8 @@
         } catch (e) {}
 
         // =============================================================
-        // 核心突破 4：Web Audio GainNode 软静音 + Chromium媒体防休眠 (重大升级)
-        // 关键技术：Chromium内核判定当窗口被切走且媒体muted=true时，会强行挂起视频解码！
-        // 解决方案：保持video.muted=false，使用AudioContext GainNode在音频图层将音量衰减为0，
-        // 既实现真实完全静音，又让Chromium判定标签页拥有活动音频输出，永不休眠挂起！
+        // 核心突破 4：Web Audio GainNode 软静音 + Chromium媒体防休眠
+        // 保持video.muted=false，使用AudioContext在音频层衰减为0，豁免Chromium后台挂起
         // =============================================================
         window._enetAudioCtx = null;
         window._enetGainNode = null;
@@ -126,7 +122,6 @@
                     ctx.resume().catch(function () {});
                 }
 
-                // 创建媒体源与增益节点
                 var source = ctx.createMediaElementSource(video);
                 var gain = ctx.createGain();
 
@@ -140,14 +135,12 @@
                 window._enetSourceNode = source;
                 video._enetAudioBound = true;
 
-                // 确保视频原生保持 unmuted，以便浏览器给予后台最高播放优先级
                 video.muted = false;
                 video.volume = 1.0;
 
                 console.log("[enetHelper] Web Audio 软静音防挂起管线已挂载成功 (gain: " + gain.gain.value + ")");
             } catch (err) {
                 console.warn("[enetHelper] Web Audio 管线挂载备用处理:", err.message);
-                // 备用兜底：若跨域受阻，采用极微音量
                 if (localStorage.getItem('enet_auto_mute') !== 'false') {
                     video.muted = false;
                     video.volume = 0.0001;
@@ -155,7 +148,7 @@
             }
         }
 
-        // 持续微音频信号保活 (即使无视频也阻止标签页被冻结)
+        // 持续微音频信号保活
         function initConstantWakeOscillator() {
             try {
                 var AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -169,7 +162,7 @@
 
                 var osc = ctx.createOscillator();
                 var gain = ctx.createGain();
-                gain.gain.value = 0.000001; // 极限微弱无感
+                gain.gain.value = 0.000001;
                 osc.connect(gain);
                 gain.connect(ctx.destination);
                 osc.start();
@@ -187,7 +180,7 @@
             }, { passive: true });
         });
 
-        // 屏幕常亮 WakeLock API (防电脑休眠锁屏)
+        // 屏幕常亮 WakeLock API
         async function requestScreenWakeLock() {
             try {
                 if ('wakeLock' in navigator && !window._screenWakeLock) {
@@ -202,13 +195,11 @@
 
         // =============================================================
         // 核心突破 5：BroadcastChannel 冲突隔离 (多窗口并行学习)
-        // 平台使用 BroadcastChannel("video-playback") 互踢互暂停
         // =============================================================
         if (window.BroadcastChannel) {
             var OrigBC = window.BroadcastChannel;
             window.BroadcastChannel = function (name) {
                 if (name === 'video-playback') {
-                    // 为当前标签页分配私有通道，隔离互斥暂停
                     var isolatedName = name + '__enet_isolated__' + window._tabId;
                     console.log("[enetHelper] BroadcastChannel(" + name + ") 已隔离，防止多标签冲突互踢");
                     return new OrigBC(isolatedName);
@@ -223,11 +214,9 @@
         // =============================================================
         var origPause = HTMLMediaElement.prototype.pause;
         HTMLMediaElement.prototype.pause = function () {
-            // 允许用户手动在面板或视频控件上点击暂停、允许快进seeking中
             if (!window._masterEnabled || window._allowUserPause || window._isSeeking) {
                 return origPause.apply(this, arguments);
             }
-            // 只要视频未自然结束，绝不允许任何外部脚本或失去焦点触发 pause
             if (!this.ended) {
                 console.log("[enetHelper] 拦截后台/切屏引起的 pause 调用，强制保持播放状态");
                 return;
@@ -254,7 +243,6 @@
 
         // =============================================================
         // 核心突破 8：拦截并接管 Aliplayer 构造函数
-        // 解锁拖动进度限制 (watchEndTime) + 自动播放 + 实例捕获
         // =============================================================
         var _aliplayer = window.Aliplayer;
         function wrapAliplayer(PlayerClass) {
@@ -262,7 +250,6 @@
             var Wrapped = function (options, callback) {
                 console.log("[enetHelper] 检测到 Aliplayer 实例创建，注入增强参数...");
                 if (options && typeof options === 'object') {
-                    // 解锁快进/拖动时间限制
                     options.watchEndTime = 999999;
                     options.autoplay = true;
                     if (window._targetSpeed && window._targetSpeed > 1) {
@@ -343,8 +330,7 @@
         }
 
         // =============================================================
-        // 核心突破 10：独立 Web Worker 高频后台时钟 (彻底免疫浏览器休眠/降频)
-        // Chromium 对后台标签页的 setInterval 降频至 1分钟/次，Web Worker 绝不降频！
+        // 核心突破 10：独立 Web Worker 高频后台时钟 (彻底免疫浏览器降频)
         // =============================================================
         var lastVideoTime = 0;
         var lastAdvanceAt = Date.now();
@@ -374,19 +360,16 @@
                 });
             }
 
-            // 挂载 Web Audio 软静音
             setupWebAudioForVideo(v);
 
             if (!window._masterEnabled) return;
 
-            // 保持倍速设置
             var targetSpeed = parseFloat(localStorage.getItem('enet_custom_speed') || '1.0');
             if (targetSpeed && Math.abs(v.playbackRate - targetSpeed) > 0.05) {
                 if (origDesc && origDesc.set) origDesc.set.call(v, targetSpeed);
                 else v.playbackRate = targetSpeed;
             }
 
-            // 避免后台假死：如果在播放状态但进度长时间完全不动 (12秒卡死踢活)
             if (Math.abs(v.currentTime - lastVideoTime) > 0.25) {
                 lastVideoTime = v.currentTime;
                 lastAdvanceAt = Date.now();
@@ -401,7 +384,6 @@
                 window._studyAssistantPlay && window._studyAssistantPlay(v);
             }
 
-            // 自动播放
             if (v.paused && !v.ended && v.currentTime < (v.duration || 999999) - 0.8 && !window._allowUserPause && !window._isSeeking) {
                 window._studyAssistantPlay && window._studyAssistantPlay(v);
             }
@@ -430,7 +412,6 @@
             setInterval(runBackgroundWatchdogTick, 500);
         }
 
-        // 定期重新断言属性覆写 (防止前端框架二次重写)
         setInterval(function () {
             try {
                 Object.defineProperty(document, 'hidden', { get: function () { return false; }, configurable: true });
@@ -494,7 +475,6 @@
         if (!config.enabled || window._allowUserPause || window._isSeeking || video.ended || !video.paused ||
             video._studyPlayPending || Date.now() < (video._studyRetryAfter || 0)) return;
 
-        // 保持软静音 / 真实 unmuted 状态
         if (window._enetGainNode) {
             window._enetGainNode.gain.value = config.autoMute ? 0.0 : 1.0;
             video.muted = false;
@@ -565,7 +545,6 @@
         var topicId = getCurrentTopicId();
         if (!topicId) return;
 
-        // 尝试从 DOM 中搜集课程列表卡片
         var courseLinks = Array.from(document.querySelectorAll('a[href*="/courses/watch"]'));
         if (courseLinks.length > 0) {
             var cached = getTopicCourses(topicId);
@@ -594,7 +573,6 @@
                 });
             }
 
-            // 注入“一键全自动连播本专题”快捷按钮
             injectDetailStartButton(topicId, courses);
         }
 
@@ -619,15 +597,29 @@
 
         var banner = document.createElement('div');
         banner.id = 'enet-auto-start-banner';
-        banner.style.cssText = 'margin-top: 14px; padding: 12px 16px; background: linear-gradient(135deg, #0284c7, #0369a1); border-radius: 10px; color: #fff; display: flex; align-items: center; justify-content: space-between; box-shadow: 0 4px 12px rgba(2, 132, 199, 0.25);';
+        banner.style.cssText = 'margin-top: 14px; padding: 14px 18px; background: linear-gradient(135deg, #0284c7, #0369a1); border-radius: 12px; color: #fff; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; box-shadow: 0 6px 18px rgba(2, 132, 199, 0.25);';
 
         var titleSpan = document.createElement('div');
-        titleSpan.innerHTML = '<strong style="font-size: 14px; display: block; margin-bottom: 2px;">⚡ 学习播放助手就绪</strong><span style="font-size: 12px; opacity: 0.9;">本专题共 ' + courses.length + ' 门课程，待学习 ' + uncompleted.length + ' 门。点击右侧按钮开启跨课自动轮播！</span>';
+        titleSpan.style.cssText = 'min-width: 240px; flex: 1;';
+        titleSpan.innerHTML = '<strong style="font-size: 14px; display: block; margin-bottom: 3px;">⚡ 学习播放与知识库助手就绪</strong><span style="font-size: 12px; opacity: 0.92;">本专题共 ' + courses.length + ' 门课程（待学 ' + uncompleted.length + ' 门）。可开启全自动跨课连播，或直接一键导出全专题官方题库与大纲！</span>';
 
+        var btnGroup = document.createElement('div');
+        btnGroup.style.cssText = 'display: flex; gap: 8px; align-items: center;';
+
+        // 按钮 1：一键导出全专题大纲与题库
+        var exportBtn = document.createElement('button');
+        exportBtn.type = 'button';
+        exportBtn.innerHTML = '📚 导出全专题题库大纲';
+        exportBtn.style.cssText = 'padding: 8px 14px; background: rgba(255,255,255,0.18); border: 1px solid rgba(255,255,255,0.4); color: #fff; font-weight: 700; font-size: 13px; border-radius: 6px; cursor: pointer; white-space: nowrap; transition: all 0.15s;';
+        exportBtn.onmouseover = function () { exportBtn.style.background = 'rgba(255,255,255,0.28)'; };
+        exportBtn.onmouseout = function () { exportBtn.style.background = 'rgba(255,255,255,0.18)'; };
+        exportBtn.onclick = function () { openExportModal(topicId); };
+
+        // 按钮 2：一键开启跨课连播
         var startBtn = document.createElement('button');
         startBtn.type = 'button';
         startBtn.innerText = uncompleted.length > 0 ? '🚀 一键开启跨课连播' : '🔄 重新自动播放全部';
-        startBtn.style.cssText = 'padding: 8px 16px; background: #fff; color: #0284c7; font-weight: 700; font-size: 13px; border: none; border-radius: 6px; cursor: pointer; white-space: nowrap; transition: transform 0.15s;';
+        startBtn.style.cssText = 'padding: 8px 16px; background: #fff; color: #0284c7; font-weight: 700; font-size: 13px; border: none; border-radius: 6px; cursor: pointer; white-space: nowrap; transition: transform 0.15s; box-shadow: 0 2px 8px rgba(0,0,0,0.1);';
         startBtn.onmouseover = function () { startBtn.style.transform = 'scale(1.03)'; };
         startBtn.onmouseout = function () { startBtn.style.transform = 'scale(1)'; };
         startBtn.onclick = function () {
@@ -636,8 +628,11 @@
             window.location.href = '/courses/watch?courseId=' + encodeURIComponent(targetCourse.id) + '&topicId=' + encodeURIComponent(topicId);
         };
 
+        btnGroup.appendChild(exportBtn);
+        btnGroup.appendChild(startBtn);
+
         banner.appendChild(titleSpan);
-        banner.appendChild(startBtn);
+        banner.appendChild(btnGroup);
         headerSection.appendChild(banner);
     }
 
@@ -649,7 +644,6 @@
         var topicId = getCurrentTopicId();
         var courseId = getCurrentCourseId();
 
-        // 如果本地还没有专题课程缓存，主动请求 topic-detail 接口获取
         if (topicId && !getTopicCourses(topicId)) {
             fetchTopicCoursesDirectly(topicId);
         }
@@ -668,7 +662,6 @@
         var curTime = video.currentTime || 0;
         var videoPercent = duration > 0 ? (curTime / duration) * 100 : 0;
 
-        // 获取小节列表与当前激活的小节
         var lessonButtons = Array.from(document.querySelectorAll('button[data-lesson-index]'));
         var currentIndex = -1;
         var activeLessonBtn = null;
@@ -698,7 +691,6 @@
             showStatus('后台常态播放中 · 切换应用/最小化均不会中断');
         }
 
-        // 检查是否播放接近结尾 (>= 99.2% 或 ended 事件)
         if ((videoPercent >= 99.2 || video.ended) && config.autoNext && !isNavigating) {
             isNavigating = true;
             console.log("[enetHelper] 视频已播放完毕，准备自动进入下一节或下一课...");
@@ -727,9 +719,7 @@
     function handleLessonEnding(video, currentIndex, lessonButtons, topicId, courseId) {
         showStatus('小节已学完，等待平台进度同步保存(1.5s)...');
 
-        // 延迟 1.5 秒以确保官方心跳保存完成 (官方在 onEnded 时异步调用 create 上报有效学时)
         setTimeout(function () {
-            // 如果还有后续小节
             if (currentIndex >= 0 && currentIndex < lessonButtons.length - 1) {
                 var nextBtn = lessonButtons[currentIndex + 1];
                 if (nextBtn) {
@@ -758,7 +748,6 @@
                 }
             }
 
-            // 如果当前课程的小节已经全部播放完毕，触发跨课程连播
             console.log("[enetHelper] 当前课程所有小节已播完，开始执行跨课连播逻辑...");
             handleCrossCourseNext(topicId, courseId);
         }, 1500);
@@ -779,7 +768,6 @@
 
         var topicInfo = getTopicCourses(topicId);
         if (!topicInfo || !topicInfo.courses || topicInfo.courses.length === 0) {
-            // 如果缓存没有课程列表，返回详情页寻找下一门
             showStatus('正在返回专题目录页选择下一门课程...');
             setTimeout(function () {
                 window.location.href = '/courses/detail/?id=future-teacher-topic-' + encodeURIComponent(topicId);
@@ -790,13 +778,11 @@
         var courses = topicInfo.courses;
         var curIdx = courses.findIndex(function (c) { return String(c.id) === String(currentCourseId); });
 
-        // 标记当前课程为已完成
         if (curIdx >= 0) {
             courses[curIdx].completed = true;
             saveTopicCourses(topicId, topicInfo);
         }
 
-        // 寻找下一门未完成的课程 (优先从当前课程往后找，没有则从头找)
         var nextCourse = null;
         if (curIdx >= 0) {
             nextCourse = courses.slice(curIdx + 1).find(function (c) { return !c.completed; });
@@ -832,7 +818,7 @@
         var isCollapsed = localStorage.getItem('enet_hud_collapsed') === 'true';
 
         hud.innerHTML = `
-            <!-- 折叠悬浮图标 (简约极光蓝) -->
+            <!-- 折叠悬浮图标 -->
             <div id="hud-collapsed-view" role="button" tabindex="0" aria-label="展开播放助手" style="display: ${isCollapsed ? 'flex' : 'none'};" title="点击展开学习助手面板">
                 <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <polygon points="5 3 19 12 5 21 5 3"></polygon>
@@ -846,7 +832,7 @@
                     <div id="hud-drag-handle" style="margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; cursor: grab;" title="按住拖拽移动面板">
                         <div style="display: flex; align-items: center; gap: 6px;">
                             <span style="font-weight: 800; font-size: 13px; color: #0284c7; letter-spacing: -0.2px;">高校网培助手</span>
-                            <span style="font-size: 10px; background: #e0f2fe; color: #0369a1; padding: 1px 5px; border-radius: 4px; font-weight: 600;">V1.1</span>
+                            <span style="font-size: 10px; background: #e0f2fe; color: #0369a1; padding: 1px 5px; border-radius: 4px; font-weight: 600;">V1.2</span>
                         </div>
                         <div style="display: flex; gap: 5px; align-items: center;">
                             <button id="btn-master-toggle" style="padding: 2px 8px; border-radius: 5px; font-size: 11px; cursor: pointer; border: none; background: ${config.enabled ? '#0284c7' : '#94a3b8'}; color: #fff; font-weight: 600;">
@@ -920,10 +906,17 @@
                         </button>
                     </div>
 
+                    <!-- 重点新增：全课知识库与题库导出按钮 -->
+                    <div style="margin-bottom: 6px;">
+                        <button id="btn-open-export" type="button" style="display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; padding: 6px; background: linear-gradient(135deg, #10b981, #059669); border: none; border-radius: 6px; color: #fff; font-size: 11px; font-weight: 700; cursor: pointer; box-shadow: 0 2px 6px rgba(16, 185, 129, 0.25);">
+                            📚 导出全课大纲与题库全书
+                        </button>
+                    </div>
+
                     <!-- 状态指示底栏 -->
                     <div style="display: flex; justify-content: space-between; align-items: center; font-size: 9px; color: #10b981; padding-top: 4px; border-top: 1px solid #f1f5f9;">
                         <span>● 软静音防挂起激活</span>
-                        <span>● Worker时钟守护中</span>
+                        <span>● 官方AI题库导出就绪</span>
                     </div>
                 </div>
             </div>
@@ -964,7 +957,6 @@
         hud.appendChild(style);
         document.body.appendChild(hud);
 
-        // 面板展开与折叠
         var collapsedView = document.getElementById('hud-collapsed-view');
         var expandedView = document.getElementById('hud-expanded-view');
         var btnCollapse = document.getElementById('btn-collapse');
@@ -981,10 +973,7 @@
             localStorage.setItem('enet_hud_collapsed', 'true');
         };
 
-        // 面板拖动与位置记忆
         initHudDrag(hud);
-
-        // 面板事件监听绑定
         bindHudControls();
     }
 
@@ -1044,7 +1033,6 @@
     }
 
     function bindHudControls() {
-        // 主开关接管
         var btnMaster = document.getElementById('btn-master-toggle');
         btnMaster.onclick = function () {
             config.enabled = !config.enabled;
@@ -1055,7 +1043,6 @@
             showStatus(config.enabled ? '助手已开启接管' : '助手已暂停接管');
         };
 
-        // 快捷播放/暂停切换
         var btnPlayToggle = document.getElementById('btn-playback-toggle');
         btnPlayToggle.onclick = function () {
             var v = document.querySelector('video');
@@ -1071,7 +1058,6 @@
             }
         };
 
-        // 小节连播开关
         var btnNext = document.getElementById('btn-toggle-next');
         btnNext.onclick = function () {
             config.autoNext = !config.autoNext;
@@ -1081,7 +1067,6 @@
             btnNext.style.color = config.autoNext ? '#0369a1' : '#64748b';
         };
 
-        // 跨课连播开关
         var btnCross = document.getElementById('btn-toggle-cross');
         btnCross.onclick = function () {
             config.crossCourse = !config.crossCourse;
@@ -1091,7 +1076,6 @@
             btnCross.style.color = config.crossCourse ? '#0369a1' : '#64748b';
         };
 
-        // 软静音开关 (更新 WebAudio GainNode)
         var btnMute = document.getElementById('btn-toggle-mute');
         btnMute.onclick = function () {
             config.autoMute = !config.autoMute;
@@ -1105,14 +1089,13 @@
             }
             var v = document.querySelector('video');
             if (v) {
-                v.muted = false; // 始终维持 unmuted
+                v.muted = false;
                 if (!window._enetGainNode) {
                     v.volume = config.autoMute ? 0.0001 : 1.0;
                 }
             }
         };
 
-        // 画中画按钮 (PiP)
         var btnPip = document.getElementById('btn-toggle-pip');
         btnPip.onclick = async function () {
             var v = document.querySelector('video');
@@ -1133,7 +1116,6 @@
             }
         };
 
-        // 倍速输入与预设
         var inputSpeed = document.getElementById('input-speed');
         function setSpeed(rate) {
             rate = parseFloat(rate);
@@ -1152,7 +1134,6 @@
             btn.onclick = function () { setSpeed(btn.getAttribute('data-rate')); };
         });
 
-        // 手动跳至下一小节
         var btnManualNextLesson = document.getElementById('btn-manual-next-lesson');
         btnManualNextLesson.onclick = function () {
             var lessonButtons = Array.from(document.querySelectorAll('button[data-lesson-index]'));
@@ -1171,13 +1152,21 @@
             }
         };
 
-        // 手动跳至下一课程
         var btnManualNextCourse = document.getElementById('btn-manual-next-course');
         btnManualNextCourse.onclick = function () {
             var topicId = getCurrentTopicId();
             var courseId = getCurrentCourseId();
             handleCrossCourseNext(topicId, courseId);
         };
+
+        // 绑定一键导出按钮
+        var btnOpenExport = document.getElementById('btn-open-export');
+        if (btnOpenExport) {
+            btnOpenExport.onclick = function () {
+                var topicId = getCurrentTopicId();
+                openExportModal(topicId);
+            };
+        }
     }
 
     function showStatus(text) {
@@ -1203,6 +1192,481 @@
         if (fillEl) {
             fillEl.style.width = Math.min(100, Math.max(0, videoPercent)) + '%';
         }
+    }
+
+    // =========================================================================
+    // 5. 核心方案一：官方沉淀的结构化大纲 + 核心问答题库导出引擎
+    // =========================================================================
+    function openExportModal(defaultTopicId) {
+        if (document.getElementById('enet-export-modal')) return;
+
+        var curCourseId = getCurrentCourseId();
+        var topicId = defaultTopicId || getCurrentTopicId();
+
+        var modal = document.createElement('div');
+        modal.id = 'enet-export-modal';
+        modal.style.cssText = 'position: fixed; inset: 0; background: rgba(15, 23, 42, 0.65); backdrop-filter: blur(4px); z-index: 10000000; display: flex; align-items: center; justify-content: center; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #1e293b;';
+
+        modal.innerHTML = `
+            <div style="background: #ffffff; border-radius: 16px; width: min(480px, 92vw); padding: 22px; box-shadow: 0 20px 45px -10px rgba(0,0,0,0.3); border: 1px solid #e2e8f0; position: relative;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; border-b: 1px solid #f1f5f9; padding-bottom: 10px;">
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                        <span style="font-size: 20px;">📚</span>
+                        <h3 style="margin: 0; font-size: 16px; font-weight: 800; color: #0284c7;">全课程官方大纲与题库导出器</h3>
+                    </div>
+                    <button id="modal-close-btn" style="border: none; background: #f1f5f9; width: 28px; height: 28px; border-radius: 50%; font-size: 14px; cursor: pointer; color: #64748b;">✕</button>
+                </div>
+
+                <p style="margin: 0 0 14px; font-size: 12px; color: #64748b; line-height: 1.6;">
+                    基于平台官方 AI 知识库，直接导出各课的<strong>【章节大纲与内容提要】</strong>、<strong>【核心问答题库(Q&A)】</strong>、<strong>【重要知识金句】</strong>与<strong>【全文逐字稿】</strong>。
+                </p>
+
+                <!-- 导出范围选择 -->
+                <div style="margin-bottom: 12px; background: #f8fafc; padding: 10px 12px; border-radius: 8px; border: 1px solid #e2e8f0;">
+                    <div style="font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 6px;">导出范围：</div>
+                    <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; margin-bottom: 4px; cursor: pointer;">
+                        <input type="radio" name="export-scope" value="topic" ${topicId ? 'checked' : 'disabled'}>
+                        <span><strong>本专题全部课程</strong> ${topicId ? '(推荐，一键汇总全套专题)' : '(需在专题页面或加载到专题ID)'}</span>
+                    </label>
+                    <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer;">
+                        <input type="radio" name="export-scope" value="course" ${!topicId && curCourseId ? 'checked' : ''}>
+                        <span>仅导出当前正在观看的单门课程</span>
+                    </label>
+                </div>
+
+                <!-- 导出内容选择 -->
+                <div style="margin-bottom: 14px; background: #f8fafc; padding: 10px 12px; border-radius: 8px; border: 1px solid #e2e8f0;">
+                    <div style="font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 6px;">包含内容：</div>
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; font-size: 12px;">
+                        <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
+                            <input type="checkbox" id="chk-chapters" checked>
+                            <span>📌 结构化章节大纲 (带时间戳)</span>
+                        </label>
+                        <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
+                            <input type="checkbox" id="chk-questions" checked>
+                            <span>❓ 官方核心问答库 (Q&A)</span>
+                        </label>
+                        <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
+                            <input type="checkbox" id="chk-keysentences" checked>
+                            <span>💡 核心知识金句与关键词</span>
+                        </label>
+                        <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
+                            <input type="checkbox" id="chk-transcript">
+                            <span>📝 课堂逐字稿全文 (字幕)</span>
+                        </label>
+                    </div>
+                </div>
+
+                <!-- 导出格式选择 -->
+                <div style="margin-bottom: 14px; display: flex; align-items: center; gap: 14px; font-size: 12px; padding: 0 4px;">
+                    <span style="font-weight: 700; color: #334155;">文件格式：</span>
+                    <label style="display: flex; align-items: center; gap: 4px; cursor: pointer;">
+                        <input type="radio" name="export-format" value="markdown" checked>
+                        <span>Markdown 文档 (.md)</span>
+                    </label>
+                    <label style="display: flex; align-items: center; gap: 4px; cursor: pointer;">
+                        <input type="radio" name="export-format" value="json">
+                        <span>JSON 数据 (.json)</span>
+                    </label>
+                </div>
+
+                <!-- 进度显示条 (默认隐藏) -->
+                <div id="export-progress-container" style="display: none; margin-bottom: 14px;">
+                    <div style="display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 4px;">
+                        <span id="export-progress-text" style="color: #0284c7; font-weight: 600;">正在准备抓取…</span>
+                        <span id="export-progress-pct" style="color: #64748b; font-weight: 700;">0%</span>
+                    </div>
+                    <div style="height: 6px; background: #e2e8f0; border-radius: 999px; overflow: hidden;">
+                        <div id="export-progress-bar" style="width: 0%; height: 100%; background: linear-gradient(90deg, #0284c7, #10b981); transition: width 0.2s;"></div>
+                    </div>
+                </div>
+
+                <!-- 底部操作按钮 -->
+                <div style="display: flex; gap: 10px; justify-content: flex-end;">
+                    <button id="modal-cancel-btn" style="padding: 8px 16px; border: 1px solid #cbd5e1; background: #fff; color: #475569; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer;">取消</button>
+                    <button id="modal-start-btn" style="padding: 8px 20px; border: none; background: linear-gradient(135deg, #0284c7, #0369a1); color: #fff; border-radius: 8px; font-size: 13px; font-weight: 700; cursor: pointer; box-shadow: 0 4px 12px rgba(2, 132, 199, 0.3);">🚀 开始抓取导出</button>
+                </div>
+            </div>
+        `;
+
+        document.body.appendChild(modal);
+
+        var closeModal = function () {
+            if (modal.parentNode) modal.parentNode.removeChild(modal);
+        };
+
+        document.getElementById('modal-close-btn').onclick = closeModal;
+        document.getElementById('modal-cancel-btn').onclick = closeModal;
+
+        document.getElementById('modal-start-btn').onclick = async function () {
+            var scope = document.querySelector('input[name="export-scope"]:checked')?.value || 'topic';
+            var format = document.querySelector('input[name="export-format"]:checked')?.value || 'markdown';
+            var includeChapters = document.getElementById('chk-chapters').checked;
+            var includeQuestions = document.getElementById('chk-questions').checked;
+            var includeKeySentences = document.getElementById('chk-keysentences').checked;
+            var includeTranscript = document.getElementById('chk-transcript').checked;
+
+            var progressContainer = document.getElementById('export-progress-container');
+            var progressText = document.getElementById('export-progress-text');
+            var progressPct = document.getElementById('export-progress-pct');
+            var progressBar = document.getElementById('export-progress-bar');
+            var startBtn = document.getElementById('modal-start-btn');
+
+            progressContainer.style.display = 'block';
+            startBtn.disabled = true;
+            startBtn.style.opacity = '0.6';
+            startBtn.innerText = '正在导出中…';
+
+            try {
+                await executeKnowledgeExport({
+                    scope: scope,
+                    format: format,
+                    topicId: topicId,
+                    currentCourseId: curCourseId,
+                    includeChapters: includeChapters,
+                    includeQuestions: includeQuestions,
+                    includeKeySentences: includeKeySentences,
+                    includeTranscript: includeTranscript,
+                    onProgress: function (text, percent) {
+                        progressText.innerText = text;
+                        progressPct.innerText = Math.round(percent) + '%';
+                        progressBar.style.width = Math.min(100, Math.max(0, percent)) + '%';
+                    }
+                });
+
+                progressText.innerText = '🎉 导出成功！正在唤起浏览器下载...';
+                progressPct.innerText = '100%';
+                progressBar.style.width = '100%';
+
+                setTimeout(closeModal, 1800);
+            } catch (err) {
+                alert('导出遇到问题: ' + err.message);
+                startBtn.disabled = false;
+                startBtn.style.opacity = '1';
+                startBtn.innerText = '重新尝试导出';
+            }
+        };
+    }
+
+    // =========================================================================
+    // 5.1 导出执行核心逻辑
+    // =========================================================================
+    async function executeKnowledgeExport(options) {
+        var {
+            scope, format, topicId, currentCourseId,
+            includeChapters, includeQuestions, includeKeySentences, includeTranscript,
+            onProgress
+        } = options;
+
+        onProgress('正在加载课程大纲列表…', 5);
+
+        var topicTitle = '高校教师网络培训系列课程';
+        var coursesToFetch = [];
+
+        if (scope === 'topic' && topicId) {
+            var topicRes = await fetch('/home/api/future-teacher/course-table/topic-detail?topicId=' + encodeURIComponent(topicId), {
+                credentials: 'same-origin'
+            });
+            var topicJson = await topicRes.json();
+            if (topicJson && topicJson.data) {
+                topicTitle = topicJson.data.topicName || topicTitle;
+                if (Array.isArray(topicJson.data.courses)) {
+                    coursesToFetch = topicJson.data.courses.map(function (c) {
+                        return {
+                            id: String(c.courseId || c.id),
+                            title: c.courseName || c.title || '课程',
+                            hours: c.hours || c.studyHours || 0,
+                            teacher: function () {
+                                if (Array.isArray(c.teachers) && c.teachers.length) {
+                                    return c.teachers.map(t => t.name || t.teacherName).filter(Boolean).join('、');
+                                }
+                                return c.teacherName || c.mainTeacherName || '-';
+                            }()
+                        };
+                    });
+                }
+            }
+        }
+
+        // 如果只抓取当前课程或上面未获取到
+        if (coursesToFetch.length === 0 && currentCourseId) {
+            coursesToFetch = [{
+                id: String(currentCourseId),
+                title: document.querySelector('h1')?.innerText?.trim() || '课程 ' + currentCourseId,
+                hours: '-',
+                teacher: '-'
+            }];
+        }
+
+        if (coursesToFetch.length === 0) {
+            throw new Error('未能识别到课程列表，请在专题页面或播放页面重试！');
+        }
+
+        var fullResults = [];
+        var totalSteps = coursesToFetch.length;
+
+        for (var cIdx = 0; cIdx < coursesToFetch.length; cIdx++) {
+            var curCourse = coursesToFetch[cIdx];
+            var baseProgress = (cIdx / totalSteps) * 90;
+            onProgress(`[${cIdx + 1}/${totalSteps}] 正在读取《${curCourse.title}》章节树…`, baseProgress);
+
+            var treeRes = await fetch('/course/learning-detail/treeList?courseId=' + encodeURIComponent(curCourse.id) + '&type=1', {
+                credentials: 'same-origin'
+            });
+            var treeJson = await treeRes.json();
+            var lessons = Array.isArray(treeJson.data) ? treeJson.data : (Array.isArray(treeJson) ? treeJson : []);
+
+            var courseData = {
+                courseId: curCourse.id,
+                title: curCourse.title,
+                hours: curCourse.hours,
+                teacher: curCourse.teacher,
+                lessons: []
+            };
+
+            for (var lIdx = 0; lIdx < lessons.length; lIdx++) {
+                var lessonItem = lessons[lIdx];
+                var mediaId = lessonItem.videoId || lessonItem.mediaId || lessonItem.id;
+                var lessonTitle = lessonItem.mediaName || lessonItem.chapterName || lessonItem.fileName || `第 ${lIdx + 1} 讲`;
+
+                var stepProgress = baseProgress + ((lIdx + 1) / (lessons.length || 1)) * (90 / totalSteps);
+                onProgress(`[${cIdx + 1}/${totalSteps}] 读取《${curCourse.title}》- ${lessonTitle}…`, stepProgress);
+
+                var aiData = null;
+                if (mediaId) {
+                    try {
+                        var meetRes = await fetch('/media/meet/get?mediaId=' + encodeURIComponent(mediaId), {
+                            credentials: 'same-origin'
+                        });
+                        var meetJson = await meetRes.json();
+                        aiData = parseAiMeetInfo(meetJson.data);
+                    } catch (e) {
+                        console.warn('[enetHelper] 获取小节知识库失败:', mediaId, e);
+                    }
+                }
+
+                courseData.lessons.push({
+                    mediaId: mediaId,
+                    title: lessonTitle,
+                    chapterName: lessonItem.chapterName || '',
+                    aiData: aiData || {
+                        autoChapters: [],
+                        questions: [],
+                        keySentences: [],
+                        keywords: [],
+                        transcript: ''
+                    }
+                });
+
+                // 防刷短延时 (100ms)
+                await new Promise(r => setTimeout(r, 100));
+            }
+
+            fullResults.push(courseData);
+        }
+
+        onProgress('正在组装文档内容…', 95);
+
+        if (format === 'json') {
+            var jsonStr = JSON.stringify({
+                topicTitle: topicTitle,
+                exportedAt: new Date().toLocaleString(),
+                courses: fullResults
+            }, null, 2);
+            downloadBlob(new Blob([jsonStr], { type: 'application/json' }), `《${topicTitle}》题库与大纲全书.json`);
+        } else {
+            var mdContent = generateMarkdownContent(topicTitle, fullResults, {
+                includeChapters, includeQuestions, includeKeySentences, includeTranscript
+            });
+            downloadBlob(new Blob([mdContent], { type: 'text/markdown;charset=utf-8' }), `《${topicTitle}》全课程大纲与题库全书.md`);
+        }
+    }
+
+    // =========================================================================
+    // 5.2 解析平台的 AI 沉淀数据对象
+    // =========================================================================
+    function parseAiMeetInfo(raw) {
+        if (!raw) return null;
+
+        function safeParse(item) {
+            if (!item) return null;
+            if (typeof item === 'object') return item;
+            try { return JSON.parse(item); } catch (_) { return null; }
+        }
+
+        var autoChapters = [];
+        var chaptersObj = safeParse(raw.autoChapters);
+        var chaptersList = chaptersObj?.AutoChapters || chaptersObj?.autoChapters || [];
+        if (Array.isArray(chaptersList)) {
+            autoChapters = chaptersList.map(function (c) {
+                var s = Number(c.Start) / 1000 || 0;
+                var timeStr = String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+                return {
+                    title: c.Headline || c.Title || c.title || '章节要点',
+                    content: c.Summary || c.Content || c.content || '',
+                    time: timeStr
+                };
+            }).filter(i => Boolean(i.content));
+        }
+
+        var questions = [];
+        var sumObj = safeParse(raw.summarization);
+        var sumInner = sumObj?.Summarization || sumObj?.summarization || sumObj;
+        var qList = sumInner?.QuestionsAnsweringSummary || sumInner?.questionsAnsweringSummary || [];
+        if (Array.isArray(qList)) {
+            questions = qList.map(function (q) {
+                return {
+                    question: q.Question || q.question || '',
+                    answer: q.Answer || q.answer || ''
+                };
+            }).filter(q => q.question && q.answer);
+        }
+
+        var keySentences = [];
+        var keywords = [];
+        var meetObj = safeParse(raw.meetingAssistance);
+        var meetInner = meetObj?.MeetingAssistance || meetObj?.meetingAssistance || meetObj;
+
+        var kList = meetInner?.KeySentences || meetInner?.keySentences || [];
+        if (Array.isArray(kList)) {
+            keySentences = kList.map(item => (typeof item === 'string' ? item : item.Text || item.Sentence || '')).filter(Boolean);
+        }
+
+        var kwList = meetInner?.Keywords || meetInner?.keywords || [];
+        if (Array.isArray(kwList)) {
+            keywords = kwList.map(item => (typeof item === 'string' ? item : item.Text || item.Keyword || '')).filter(Boolean);
+        }
+
+        var transcript = '';
+        var transObj = safeParse(raw.transcription);
+        var transInner = transObj?.Transcription || transObj?.transcription || transObj;
+        var paragraphs = transInner?.Paragraphs || transInner?.paragraphs || [];
+        if (Array.isArray(paragraphs)) {
+            var pTexts = [];
+            paragraphs.forEach(function (p) {
+                var words = p.Words || p.words || [];
+                var pStr = '';
+                words.forEach(function (w) { pStr += (w.Text || w.text || ''); });
+                if (pStr.trim()) pTexts.push(pStr.trim());
+            });
+            transcript = pTexts.join('\n\n');
+        }
+
+        return {
+            autoChapters,
+            questions,
+            keySentences,
+            keywords,
+            transcript
+        };
+    }
+
+    // =========================================================================
+    // 5.3 组装优美规范的 Markdown 文档
+    // =========================================================================
+    function generateMarkdownContent(topicTitle, courses, opts) {
+        var lines = [];
+
+        lines.push(`# ${topicTitle} - 全课程结构化大纲与核心题库全书\n`);
+        lines.push(`> 📅 **导出时间**：${new Date().toLocaleString()}  `);
+        lines.push(`> 🎓 **包含课程**：共 ${courses.length} 门课程  `);
+        lines.push(`> 🛠 **数据来源**：全国高校教师网络培训中心平台官方 AI 知识库 (由 enetHelper 自动聚合导出)\n`);
+        lines.push(`---\n`);
+
+        // 生成目录导航
+        lines.push(`## 📑 课程总目录\n`);
+        courses.forEach(function (c, cIdx) {
+            lines.push(`${cIdx + 1}. [${c.title}](#course-${c.courseId}) (共 ${c.lessons.length} 讲)`);
+            c.lessons.forEach(function (l, lIdx) {
+                lines.push(`   - [${lIdx + 1}. ${l.title}](#lesson-${l.mediaId || `${cIdx}-${lIdx}`})`);
+            });
+        });
+        lines.push(`\n---\n`);
+
+        // 详细内容
+        courses.forEach(function (c, cIdx) {
+            lines.push(`\n## <span id="course-${c.courseId}">第 ${cIdx + 1} 门：${c.title}</span>\n`);
+            lines.push(`- **主讲教师**：${c.teacher || '-'}`);
+            lines.push(`- **总课时量**：${c.hours || '-'} 学时`);
+            lines.push(`- **小节数量**：共 ${c.lessons.length} 讲\n`);
+
+            c.lessons.forEach(function (l, lIdx) {
+                var anchor = `lesson-${l.mediaId || `${cIdx}-${lIdx}`}`;
+                lines.push(`### <span id="${anchor}">${cIdx + 1}.${lIdx + 1} ${l.title}</span>\n`);
+
+                var ai = l.aiData;
+                var hasContent = false;
+
+                // 1. 结构化大纲
+                if (opts.includeChapters && ai.autoChapters && ai.autoChapters.length > 0) {
+                    hasContent = true;
+                    lines.push(`#### 📌 章节大纲与要点速览`);
+                    ai.autoChapters.forEach(function (ch) {
+                        lines.push(`- **[${ch.time}] ${ch.title}**`);
+                        lines.push(`  > ${ch.content}`);
+                    });
+                    lines.push('');
+                }
+
+                // 2. 官方核心问答题库
+                if (opts.includeQuestions && ai.questions && ai.questions.length > 0) {
+                    hasContent = true;
+                    lines.push(`#### ❓ 核心问答题库 (重点考核考点)`);
+                    ai.questions.forEach(function (q, qIdx) {
+                        lines.push(`**Q${qIdx + 1}：${q.question}**`);
+                        lines.push(`> **【参考解答】**：${q.answer}\n`);
+                    });
+                }
+
+                // 3. 核心金句
+                if (opts.includeKeySentences && ai.keySentences && ai.keySentences.length > 0) {
+                    hasContent = true;
+                    lines.push(`#### 💡 核心知识金句与提炼`);
+                    ai.keySentences.forEach(function (sen, sIdx) {
+                        lines.push(`${sIdx + 1}. ${sen}`);
+                    });
+                    lines.push('');
+                }
+
+                // 4. 关键词
+                if (opts.includeKeySentences && ai.keywords && ai.keywords.length > 0) {
+                    hasContent = true;
+                    lines.push(`#### 🏷️ 课程核心关键词`);
+                    lines.push(ai.keywords.map(k => `\`# ${k}\``).join('  '));
+                    lines.push('\n');
+                }
+
+                // 5. 课堂全文逐字稿
+                if (opts.includeTranscript && ai.transcript) {
+                    hasContent = true;
+                    lines.push(`#### 📝 课堂原声逐字稿全文 (字幕)`);
+                    lines.push('<details><summary>点击展开本节完整讲授逐字稿</summary>\n');
+                    lines.push(ai.transcript);
+                    lines.push('\n</details>\n');
+                }
+
+                if (!hasContent) {
+                    lines.push(`*（本节暂无官方 AI 沉淀文本）*\n`);
+                }
+
+                lines.push(`---\n`);
+            });
+        });
+
+        return lines.join('\n');
+    }
+
+    function downloadBlob(blob, filename) {
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(function () {
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+        }, 1000);
     }
 
 })();

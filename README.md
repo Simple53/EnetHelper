@@ -2,11 +2,31 @@
 
 [![Platform](https://img.shields.io/badge/Platform-Tampermonkey%20%7C%20Violentmonkey-green.svg)]()
 [![Status](https://img.shields.io/badge/Status-Active-brightgreen.svg)]()
-[![Version](https://img.shields.io/badge/Version-V1.1-blue.svg)]()
+[![Version](https://img.shields.io/badge/Version-V1.2-blue.svg)]()
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 
-> 专为 **全国高校教师网络培训中心平台（aigc.enetedu.com）** 打造的全自动学习播放增强脚本。  
-> 解决切屏/切其他应用暂停、后台视频解码被浏览器挂起、多标签冲突、无法跨课连播等痛点，助力高校教师高效完成专题培训与学时累积。
+> 专为 **全国高校教师网络培训中心平台（aigc.enetedu.com）** 打造的全自动学习播放与课程知识库增强脚本。  
+> 突破后台切屏休眠、支持全自动跨课连播、一键提取官方 AI 沉淀的**全部课程结构化大纲、核心问答题库(Q&A)、重点金句与逐字稿**！
+
+---
+
+## 🌟 V1.2 重磅新增：一键导出全课程官方大纲与题库全书
+
+经过对平台接口的深度逆向，平台在每个视频背后早已内置了高精度的 AI 知识资产（无需自己手动转录视频）：
+1. **📌 章节大纲与要点速览（AutoChapters）**：包含视频各阶段核心提要与时间戳（如 `[04:20]`）。
+2. **❓ 核心问答题库（QuestionsAnsweringSummary）**：官方精选的标准问答对（`Q&A`），直击考试核心考点。
+3. **💡 核心知识金句与关键词（KeySentences & Keywords）**：教学重点概念与核心术语。
+4. **📝 课堂原声逐字稿（Transcription）**：每句话的文字转录原稿。
+
+### 导出功能亮点：
+- **两处极简触发入口**：
+  - 在专题目录页（`/courses/detail`）顶部横幅直接提供 **「📚 导出全专题题库大纲」**；
+  - 在播放页的悬浮面板（HUD）直接提供 **「📚 导出全课大纲与题库全书」**。
+- **自定义范围与格式**：
+  - 可选“本专题全部课程”或“仅当前课程”；
+  - 自由勾选是否包含大纲、题库、金句、逐字稿；
+  - 支持直接导出为格式优雅、带有全书目录导航（TOC）的 **Markdown 文档 (`.md`)** 或标准 **JSON 数据 (`.json`)**！
+- **可视化抓取进度**：弹窗内实时显示每门课、每个小节的抓取进度条，完成后自动触发浏览器文件下载。
 
 ---
 
