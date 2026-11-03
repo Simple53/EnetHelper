@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         全国高校网培/AIGC赋能高教 - 学习播放助手(V1.2)
+// @name         全国高校网培/AIGC赋能高教 - 学习播放助手(V1.2.1)
 // @namespace    https://github.com/Simple53/enetHelper
-// @version      1.2.0
+// @version      1.2.1
 // @description  专为全国高校教师网络培训中心平台(aigc.enetedu.com)打造的高效播放助手：彻底解除切屏/失焦暂停、WebAudio软静音防Chromium挂起、独立Worker时钟防后台降频、多标签页防冲突、画中画支持、小节自动连播、跨课程全自动连播、一键导出所有课程官方结构化大纲与核心问答题库(Markdown/JSON)
 // @author       Simple53
 // @match        *://aigc.enetedu.com/*
@@ -12,7 +12,7 @@
 
 (function () {
     'use strict';
-    console.log("[enetHelper V1.2] 全国高校教师网培学习播放助手已启动(含全课程大纲与题库导出)...");
+    console.log("[enetHelper V1.2.1] 全国高校教师网培学习播放助手已启动(含全课程大纲与题库导出)...");
 
     // =========================================================================
     // 0. 主页面上下文核心注入：从底层彻底阻断切屏暂停 + 多窗口冲突 + 后台保活
@@ -296,11 +296,36 @@
         }
 
         // =============================================================
-        // 核心突破 9：拦截 fetch 响应捕获专题与课程数据
+        // 核心突破 9：拦截 fetch 与 XHR 自动捕获鉴权凭证与课程数据
         // =============================================================
+        window._enetAuthToken = '';
+
+        function extractAndSaveToken(headers) {
+            if (!headers) return;
+            var auth = null;
+            if (typeof headers.get === 'function') {
+                auth = headers.get('Authorization') || headers.get('authorization');
+            } else if (typeof headers === 'object') {
+                auth = headers['Authorization'] || headers['authorization'];
+            }
+            if (auth && typeof auth === 'string') {
+                var clean = auth.replace(/^Bearer\s+/i, '').trim();
+                if (clean) {
+                    window._enetAuthToken = clean;
+                    try { localStorage.setItem('enet_auth_token', clean); } catch (_) {}
+                }
+            }
+        }
+
         var origFetch = window.fetch;
         if (origFetch) {
             window.fetch = async function () {
+                try {
+                    var reqInput = arguments[0];
+                    var reqInit = arguments[1] || {};
+                    extractAndSaveToken(reqInit.headers || (reqInput && reqInput.headers));
+                } catch (_) {}
+
                 var response = await origFetch.apply(this, arguments);
                 try {
                     var url = typeof arguments[0] === 'string' ? arguments[0] : (arguments[0] && arguments[0].url) || '';
@@ -309,7 +334,7 @@
                         clone.json().then(function (data) {
                             if (data && data.data && data.data.courses) {
                                 console.log("[enetHelper] 自动捕获到专题课程全量数据，共 " + data.data.courses.length + " 门课程");
-                                var tid = data.data.topicId || (url.match(/topicId=(\d+)/)?.[1]);
+                                var tid = data.data.topicId || (url.match(/topicId=([^&]+)/)?.[1]);
                                 if (tid) {
                                     saveTopicCourses(String(tid), data.data);
                                 }
@@ -326,6 +351,22 @@
                     }
                 } catch (_) {}
                 return response;
+            };
+        }
+
+        if (window.XMLHttpRequest && XMLHttpRequest.prototype.setRequestHeader) {
+            var origSetRequestHeader = XMLHttpRequest.prototype.setRequestHeader;
+            XMLHttpRequest.prototype.setRequestHeader = function (name, value) {
+                try {
+                    if (name && name.toLowerCase() === 'authorization' && value) {
+                        var clean = String(value).replace(/^Bearer\s+/i, '').trim();
+                        if (clean) {
+                            window._enetAuthToken = clean;
+                            try { localStorage.setItem('enet_auth_token', clean); } catch (_) {}
+                        }
+                    }
+                } catch (_) {}
+                return origSetRequestHeader.apply(this, arguments);
             };
         }
 
@@ -700,17 +741,18 @@
 
     function fetchTopicCoursesDirectly(topicId) {
         if (!topicId) return;
-        try {
-            fetch('/home/api/future-teacher/course-table/topic-detail?topicId=' + encodeURIComponent(topicId), {
-                credentials: 'same-origin'
-            }).then(function (res) {
-                return res.json();
-            }).then(function (json) {
-                if (json && json.data && json.data.courses) {
-                    saveTopicCourses(topicId, json.data);
-                }
-            }).catch(function () {});
-        } catch (_) {}
+        var cleanId = topicId.replace(/^future-teacher-topic-/, '');
+        var candidates = [
+            '/app-api/home/api/future-teacher/course-table/topic-detail?topicId=' + encodeURIComponent(cleanId),
+            '/app-api/home/api/future-teacher/course-table/topic-detail?topicId=' + encodeURIComponent(topicId),
+            '/admin-api/home/api/future-teacher/course-table/topic-detail?topicId=' + encodeURIComponent(cleanId),
+            '/home/api/future-teacher/course-table/topic-detail?topicId=' + encodeURIComponent(cleanId)
+        ];
+        safeFetchJson(candidates).then(function (json) {
+            if (json && json.data && json.data.courses) {
+                saveTopicCourses(topicId, json.data);
+            }
+        }).catch(function () {});
     }
 
     // =========================================================================
@@ -1349,6 +1391,95 @@
     }
 
     // =========================================================================
+    // 5.0 网络请求辅助层：自动注入鉴权 Token、Header 与多候选防 404 兜底
+    // =========================================================================
+    function getCapturedToken() {
+        if (window._enetAuthToken) return window._enetAuthToken;
+        try {
+            var saved = localStorage.getItem('enet_auth_token');
+            if (saved) return saved;
+
+            for (var i = 0; i < localStorage.length; i++) {
+                var k = localStorage.key(i);
+                if (!k) continue;
+                var lk = k.toLowerCase();
+                if (lk.includes('token') || lk.includes('auth') || lk.includes('user') || lk.includes('login')) {
+                    var val = localStorage.getItem(k);
+                    if (!val || typeof val !== 'string') continue;
+                    if (val.startsWith('ey') || val.startsWith('Bearer ')) {
+                        return val.replace(/^Bearer\s+/i, '').trim();
+                    }
+                    try {
+                        var parsed = JSON.parse(val);
+                        if (parsed && typeof parsed === 'object') {
+                            var candidate = parsed.token || parsed.accessToken || parsed.access_token ||
+                                parsed.data?.token || parsed.data?.accessToken ||
+                                parsed.state?.token || parsed.state?.accessToken ||
+                                parsed.value?.token;
+                            if (candidate && typeof candidate === 'string') {
+                                return candidate.replace(/^Bearer\s+/i, '').trim();
+                            }
+                        }
+                    } catch (_) {}
+                }
+            }
+
+            var cookieMatch = document.cookie.match(/(?:^|;\s*)(?:token|accessToken|Authorization)=([^;]+)/i);
+            if (cookieMatch) {
+                return decodeURIComponent(cookieMatch[1]).replace(/^Bearer\s+/i, '').trim();
+            }
+        } catch (_) {}
+        return '';
+    }
+
+    async function safeFetchJson(urls, fetchOptions) {
+        if (!Array.isArray(urls)) urls = [urls];
+        fetchOptions = fetchOptions || {};
+        var token = getCapturedToken();
+        var headers = Object.assign({
+            'Accept': 'application/json, text/plain, */*',
+            'tenant-id': '1'
+        }, fetchOptions.headers || {});
+
+        if (token && !headers['Authorization'] && !headers['authorization']) {
+            headers['Authorization'] = 'Bearer ' + token;
+        }
+
+        var opt = Object.assign({
+            method: 'GET',
+            credentials: 'same-origin'
+        }, fetchOptions, { headers: headers });
+
+        var lastError = null;
+        for (var i = 0; i < urls.length; i++) {
+            var u = urls[i];
+            try {
+                var res = await fetch(u, opt);
+                if (!res.ok) {
+                    lastError = new Error(`接口响应错误 HTTP ${res.status}: ${res.statusText}`);
+                    continue;
+                }
+                var ctype = res.headers.get('content-type') || '';
+                if (ctype.includes('text/html')) {
+                    lastError = new Error(`接口 ${u} 返回了 HTML 页面而非 JSON`);
+                    continue;
+                }
+                var text = await res.text();
+                var trimmed = text ? text.trim() : '';
+                if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) {
+                    lastError = new Error(`接口 ${u} 返回内容非有效 JSON: ${trimmed.slice(0, 100)}`);
+                    continue;
+                }
+                var json = JSON.parse(trimmed);
+                return json;
+            } catch (err) {
+                lastError = err;
+            }
+        }
+        throw lastError || new Error('所有候选接口均未返回有效 JSON 数据');
+    }
+
+    // =========================================================================
     // 5.1 导出执行核心逻辑
     // =========================================================================
     async function executeKnowledgeExport(options) {
@@ -1364,26 +1495,71 @@
         var coursesToFetch = [];
 
         if (scope === 'topic' && topicId) {
-            var topicRes = await fetch('/home/api/future-teacher/course-table/topic-detail?topicId=' + encodeURIComponent(topicId), {
-                credentials: 'same-origin'
-            });
-            var topicJson = await topicRes.json();
-            if (topicJson && topicJson.data) {
-                topicTitle = topicJson.data.topicName || topicTitle;
-                if (Array.isArray(topicJson.data.courses)) {
-                    coursesToFetch = topicJson.data.courses.map(function (c) {
+            // 步骤 1: 优先从缓存获取（页面 DOM 解析或先前 fetch 捕获的全量课程）
+            var cachedInfo = getTopicCourses(topicId);
+            if (cachedInfo && Array.isArray(cachedInfo.courses) && cachedInfo.courses.length > 0) {
+                topicTitle = cachedInfo.topicName || topicTitle;
+                coursesToFetch = cachedInfo.courses.map(function (c) {
+                    return {
+                        id: String(c.id || c.courseId),
+                        title: c.title || c.courseName || '课程',
+                        hours: c.hours || c.studyHours || 0,
+                        teacher: c.teacher || c.teacherName || '-'
+                    };
+                });
+            }
+
+            // 步骤 2: 若缓存中无，直接探测当前页面 DOM 中的课程卡片
+            if (coursesToFetch.length === 0) {
+                var domCourseLinks = Array.from(document.querySelectorAll('a[href*="/courses/watch"]'));
+                if (domCourseLinks.length > 0) {
+                    coursesToFetch = domCourseLinks.map(function (a) {
+                        var href = a.getAttribute('href') || '';
+                        var m = href.match(/courseId=([^&]+)/);
+                        var cid = m ? decodeURIComponent(m[1]) : '';
+                        var titleEl = a.querySelector('h4');
                         return {
-                            id: String(c.courseId || c.id),
-                            title: c.courseName || c.title || '课程',
-                            hours: c.hours || c.studyHours || 0,
-                            teacher: function () {
-                                if (Array.isArray(c.teachers) && c.teachers.length) {
-                                    return c.teachers.map(t => t.name || t.teacherName).filter(Boolean).join('、');
-                                }
-                                return c.teacherName || c.mainTeacherName || '-';
-                            }()
+                            id: cid,
+                            title: titleEl ? titleEl.innerText.trim() : '课程',
+                            hours: '-',
+                            teacher: '-'
                         };
-                    });
+                    }).filter(function (c) { return Boolean(c.id); });
+                }
+            }
+
+            // 步骤 3: 若依然无，发起智能多候选网络请求
+            if (coursesToFetch.length === 0) {
+                var cleanId = topicId.replace(/^future-teacher-topic-/, '');
+                var candidates = [
+                    '/app-api/home/api/future-teacher/course-table/topic-detail?topicId=' + encodeURIComponent(cleanId),
+                    '/app-api/home/api/future-teacher/course-table/topic-detail?topicId=' + encodeURIComponent(topicId),
+                    '/admin-api/home/api/future-teacher/course-table/topic-detail?topicId=' + encodeURIComponent(cleanId),
+                    '/admin-api/home/api/future-teacher/course-table/topic-detail?topicId=' + encodeURIComponent(topicId),
+                    '/home/api/future-teacher/course-table/topic-detail?topicId=' + encodeURIComponent(cleanId)
+                ];
+                try {
+                    var topicJson = await safeFetchJson(candidates);
+                    if (topicJson && topicJson.data) {
+                        topicTitle = topicJson.data.topicName || topicTitle;
+                        if (Array.isArray(topicJson.data.courses)) {
+                            coursesToFetch = topicJson.data.courses.map(function (c) {
+                                return {
+                                    id: String(c.courseId || c.id),
+                                    title: c.courseName || c.title || '课程',
+                                    hours: c.hours || c.studyHours || 0,
+                                    teacher: function () {
+                                        if (Array.isArray(c.teachers) && c.teachers.length) {
+                                            return c.teachers.map(t => t.name || t.teacherName).filter(Boolean).join('、');
+                                        }
+                                        return c.teacherName || c.mainTeacherName || '-';
+                                    }()
+                                };
+                            });
+                        }
+                    }
+                } catch (e) {
+                    console.warn('[enetHelper] 请求专题详情接口失败:', e);
                 }
             }
         }
@@ -1410,11 +1586,31 @@
             var baseProgress = (cIdx / totalSteps) * 90;
             onProgress(`[${cIdx + 1}/${totalSteps}] 正在读取《${curCourse.title}》章节树…`, baseProgress);
 
-            var treeRes = await fetch('/course/learning-detail/treeList?courseId=' + encodeURIComponent(curCourse.id) + '&type=1', {
-                credentials: 'same-origin'
-            });
-            var treeJson = await treeRes.json();
-            var lessons = Array.isArray(treeJson.data) ? treeJson.data : (Array.isArray(treeJson) ? treeJson : []);
+            var treeCandidates = [
+                '/admin-api/course/learning-detail/treeList?courseId=' + encodeURIComponent(curCourse.id) + '&type=1',
+                '/app-api/course/learning-detail/treeList?courseId=' + encodeURIComponent(curCourse.id) + '&type=1',
+                '/course/learning-detail/treeList?courseId=' + encodeURIComponent(curCourse.id) + '&type=1'
+            ];
+
+            var lessons = [];
+            try {
+                var treeJson = await safeFetchJson(treeCandidates);
+                lessons = Array.isArray(treeJson.data) ? treeJson.data : (Array.isArray(treeJson) ? treeJson : []);
+            } catch (err) {
+                console.warn(`[enetHelper] 获取《${curCourse.title}》章节失败:`, err);
+                if (String(curCourse.id) === String(currentCourseId)) {
+                    var lessonBtns = Array.from(document.querySelectorAll('button[data-lesson-index]'));
+                    if (lessonBtns.length > 0) {
+                        lessons = lessonBtns.map(function (btn, idx) {
+                            return {
+                                id: btn.getAttribute('data-media-id') || '',
+                                mediaId: btn.getAttribute('data-media-id') || '',
+                                mediaName: btn.querySelector('h4')?.innerText || `第 ${idx + 1} 讲`
+                            };
+                        });
+                    }
+                }
+            }
 
             var courseData = {
                 courseId: curCourse.id,
@@ -1435,13 +1631,17 @@
                 var aiData = null;
                 if (mediaId) {
                     try {
-                        var meetRes = await fetch('/media/meet/get?mediaId=' + encodeURIComponent(mediaId), {
-                            credentials: 'same-origin'
-                        });
-                        var meetJson = await meetRes.json();
-                        aiData = parseAiMeetInfo(meetJson.data);
+                        var meetCandidates = [
+                            '/admin-api/media/meet/get?mediaId=' + encodeURIComponent(mediaId),
+                            '/app-api/media/meet/get?mediaId=' + encodeURIComponent(mediaId),
+                            '/media/meet/get?mediaId=' + encodeURIComponent(mediaId)
+                        ];
+                        var meetJson = await safeFetchJson(meetCandidates);
+                        if (meetJson && meetJson.data) {
+                            aiData = parseAiMeetInfo(meetJson.data);
+                        }
                     } catch (e) {
-                        console.warn('[enetHelper] 获取小节知识库失败:', mediaId, e);
+                        console.warn('[enetHelper] 获取小节知识库失败，已跳过此节:', mediaId, e);
                     }
                 }
 
