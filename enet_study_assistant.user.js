@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         全国高校网培/AIGC赋能高教 - 学习播放助手(V1.2.1)
+// @name         全国高校网培/AIGC赋能高教 - 学习播放助手(V1.3.0)
 // @namespace    https://github.com/Simple53/enetHelper
-// @version      1.2.1
-// @description  专为全国高校教师网络培训中心平台(aigc.enetedu.com)打造的高效播放助手：彻底解除切屏/失焦暂停、WebAudio软静音防Chromium挂起、独立Worker时钟防后台降频、多标签页防冲突、画中画支持、小节自动连播、跨课程全自动连播、一键导出所有课程官方结构化大纲与核心问答题库(Markdown/JSON)
+// @version      1.3.0
+// @description  专为全国高校教师网络培训中心平台(aigc.enetedu.com)打造的高效播放助手：彻底解除切屏/切换标签页暂停、全域失焦拦截、原生音视频时钟保活、独立Worker时钟防后台降频、缓冲超时卡死自动刷新救活、可配置定时刷新、多标签页防冲突、画中画支持、小节自动连播、跨课程全自动连播、一键导出所有课程官方结构化大纲与核心问答题库(Markdown/JSON)
 // @author       Simple53
 // @match        *://aigc.enetedu.com/*
 // @match        *://*.enetedu.com/*
@@ -12,7 +12,7 @@
 
 (function () {
     'use strict';
-    console.log("[enetHelper V1.2.1] 全国高校教师网培学习播放助手已启动(含全课程大纲与题库导出)...");
+    console.log("[enetHelper V1.3.0] 全国高校教师网培学习播放助手已启动(切屏后台保活+定时刷新+题库导出)...");
 
     // =========================================================================
     // 0. 主页面上下文核心注入：从底层彻底阻断切屏暂停 + 多窗口冲突 + 后台保活
@@ -28,10 +28,10 @@
         window._currentAliplayer = null;
 
         // =============================================================
-        // 核心突破 1：全局拔除切屏/失焦/离开页面监听器的注册权限
+        // 核心突破 1：全局拔除切屏/失焦/离开页面监听器的注册权限 (面向所有 EventTarget)
         // =============================================================
         var origAddEventListener = EventTarget.prototype.addEventListener;
-        var BLOCKED_DOC_WIN_EVENTS = {
+        var BLOCKED_EVENTS = {
             'visibilitychange': true,
             'webkitvisibilitychange': true,
             'blur': true,
@@ -40,11 +40,13 @@
             'pagehide': true,
             'pageshow': true,
             'freeze': true,
-            'resume': true
+            'resume': true,
+            'mouseleave': true
         };
 
         EventTarget.prototype.addEventListener = function (type, listener, options) {
-            if (BLOCKED_DOC_WIN_EVENTS[type] && (this === window || this === document || this === document.documentElement || this === document.body)) {
+            // 无论挂载在 window、document 还是任意 DOM 容器(如 React 根节点/阿里播放器容器)上一律丢弃
+            if (BLOCKED_EVENTS[type]) {
                 return;
             }
             if (type === 'storage' && this === window) {
@@ -54,29 +56,21 @@
         };
 
         // =============================================================
-        // 核心突破 2：捕获阶段事件阻断 (双保险，防止提前挂载的监听器)
+        // 核心突破 2：捕获阶段事件阻断 (双保险，彻底阻绝任何切屏事件传播)
         // =============================================================
-        ['visibilitychange', 'webkitvisibilitychange'].forEach(function (evt) {
-            origAddEventListener.call(document, evt, function (e) {
-                e.stopImmediatePropagation();
-                e.preventDefault();
-                e.stopPropagation();
-            }, true);
-            origAddEventListener.call(window, evt, function (e) {
-                e.stopImmediatePropagation();
-                e.preventDefault();
-                e.stopPropagation();
-            }, true);
-        });
-        ['blur', 'focusout', 'pagehide'].forEach(function (evt) {
-            origAddEventListener.call(window, evt, function (e) {
-                e.stopImmediatePropagation();
-                e.stopPropagation();
-            }, true);
-            origAddEventListener.call(document, evt, function (e) {
-                e.stopImmediatePropagation();
-                e.stopPropagation();
-            }, true);
+        ['visibilitychange', 'webkitvisibilitychange', 'blur', 'focusout', 'pagehide', 'mouseleave'].forEach(function (evt) {
+            try {
+                origAddEventListener.call(document, evt, function (e) {
+                    e.stopImmediatePropagation();
+                    e.stopPropagation();
+                    e.preventDefault();
+                }, true);
+                origAddEventListener.call(window, evt, function (e) {
+                    e.stopImmediatePropagation();
+                    e.stopPropagation();
+                    e.preventDefault();
+                }, true);
+            } catch (_) {}
         });
 
         // =============================================================
@@ -100,51 +94,16 @@
         } catch (e) {}
 
         // =============================================================
-        // 核心突破 4：Web Audio GainNode 软静音 + Chromium媒体防休眠
-        // 保持video.muted=false，使用AudioContext在音频层衰减为0，豁免Chromium后台挂起
+        // 核心突破 4：保持原生视频时钟，避免 Web Audio 劫持导致后台视频时钟冻结
         // =============================================================
-        window._enetAudioCtx = null;
-        window._enetGainNode = null;
-        window._enetSourceNode = null;
-
-        function setupWebAudioForVideo(video) {
-            if (!video || video._enetAudioBound) return;
-            try {
-                var AudioCtx = window.AudioContext || window.webkitAudioContext;
-                if (!AudioCtx) return;
-
-                if (!window._enetAudioCtx) {
-                    window._enetAudioCtx = new AudioCtx();
-                }
-
-                var ctx = window._enetAudioCtx;
-                if (ctx.state === 'suspended') {
-                    ctx.resume().catch(function () {});
-                }
-
-                var source = ctx.createMediaElementSource(video);
-                var gain = ctx.createGain();
-
-                var autoMute = localStorage.getItem('enet_auto_mute') !== 'false';
-                gain.gain.value = autoMute ? 0.0 : 1.0;
-
-                source.connect(gain);
-                gain.connect(ctx.destination);
-
-                window._enetGainNode = gain;
-                window._enetSourceNode = source;
-                video._enetAudioBound = true;
-
+        function applyVideoMute(video) {
+            if (!video) return;
+            var autoMute = localStorage.getItem('enet_auto_mute') !== 'false';
+            if (autoMute) {
+                video.muted = true;
+            } else {
                 video.muted = false;
                 video.volume = 1.0;
-
-                console.log("[enetHelper] Web Audio 软静音防挂起管线已挂载成功 (gain: " + gain.gain.value + ")");
-            } catch (err) {
-                console.warn("[enetHelper] Web Audio 管线挂载备用处理:", err.message);
-                if (localStorage.getItem('enet_auto_mute') !== 'false') {
-                    video.muted = false;
-                    video.volume = 0.0001;
-                }
             }
         }
 
@@ -217,7 +176,7 @@
             if (!window._masterEnabled || window._allowUserPause || window._isSeeking) {
                 return origPause.apply(this, arguments);
             }
-            if (!this.ended) {
+            if (!this.ended && (this.duration ? this.currentTime < this.duration - 0.8 : true)) {
                 console.log("[enetHelper] 拦截后台/切屏引起的 pause 调用，强制保持播放状态");
                 return;
             }
@@ -252,6 +211,9 @@
                 if (options && typeof options === 'object') {
                     options.watchEndTime = 999999;
                     options.autoplay = true;
+                    options.autoPause = false;
+                    options.pauseOnBlur = false;
+                    options.disableSeek = false;
                     if (window._targetSpeed && window._targetSpeed > 1) {
                         options.speedLevels = [
                             { key: 0.5, text: "0.5" },
@@ -267,9 +229,27 @@
                     console.log("[enetHelper] Aliplayer 初始化成功并已被捕获");
                     try {
                         if (player.setWatchTime) player.setWatchTime(0, 999999);
+                        var origPlayerPause = player.pause;
+                        player.pause = function () {
+                            if (!window._allowUserPause && window._masterEnabled) {
+                                console.log("[enetHelper] 拦截 Aliplayer 实例发起的外部 pause() 调用");
+                                return;
+                            }
+                            return origPlayerPause.apply(this, arguments);
+                        };
                     } catch (_) {}
                     if (callback) callback(player);
                 });
+                if (playerInst && playerInst.pause) {
+                    var origInstPause = playerInst.pause;
+                    playerInst.pause = function () {
+                        if (!window._allowUserPause && window._masterEnabled) {
+                            console.log("[enetHelper] 拦截 Aliplayer 实例发起的外部 pause() 调用");
+                            return;
+                        }
+                        return origInstPause.apply(this, arguments);
+                    };
+                }
                 window._currentAliplayer = playerInst;
                 return playerInst;
             };
@@ -395,13 +375,19 @@
                 });
                 ['loadedmetadata', 'canplay'].forEach(function (type) {
                     origAddEventListener.call(v, type, function () {
-                        setupWebAudioForVideo(v);
+                        applyVideoMute(v);
                         window._studyAssistantPlay && window._studyAssistantPlay(v);
                     });
                 });
+                origAddEventListener.call(v, 'error', function (err) {
+                    console.warn("[enetHelper] 捕获到视频播放底层错误，准备自动重载刷新...", err);
+                    if (window._refreshProgressPage) {
+                        window._refreshProgressPage(v, '视频源加载异常重试');
+                    }
+                });
             }
 
-            setupWebAudioForVideo(v);
+            applyVideoMute(v);
 
             if (!window._masterEnabled) return;
 
@@ -415,14 +401,21 @@
                 lastVideoTime = v.currentTime;
                 lastAdvanceAt = Date.now();
             } else if (!v.paused && !v.ended && !window._allowUserPause && !window._isSeeking &&
-                v.readyState >= 2 && v.currentTime < (v.duration || Infinity) - 0.8 &&
-                Date.now() - lastAdvanceAt > 12000) {
-                lastAdvanceAt = Date.now();
-                console.log("[enetHelper] 检测到时间轴卡死，执行后台轻微踢活(微快进0.1s)...");
-                try {
-                    v.currentTime += 0.1;
-                } catch (_) {}
-                window._studyAssistantPlay && window._studyAssistantPlay(v);
+                v.readyState >= 2 && v.currentTime < (v.duration || Infinity) - 1.0) {
+                var stalledMs = Date.now() - lastAdvanceAt;
+                if (stalledMs > 28000) {
+                    console.warn("[enetHelper] 检测到时间轴严重卡死超过 28s，触发断点自动救活刷新...");
+                    lastAdvanceAt = Date.now();
+                    if (window._refreshProgressPage) {
+                        window._refreshProgressPage(v, '缓冲长时间卡死救活');
+                    }
+                } else if (stalledMs > 12000) {
+                    console.log("[enetHelper] 检测到时间轴停滞超过 12s，执行后台微快进 0.1s 踢活...");
+                    try {
+                        v.currentTime += 0.1;
+                    } catch (_) {}
+                    window._studyAssistantPlay && window._studyAssistantPlay(v);
+                }
             }
 
             if (v.paused && !v.ended && v.currentTime < (v.duration || 999999) - 0.8 && !window._allowUserPause && !window._isSeeking) {
@@ -438,19 +431,27 @@
                         if (timer) clearInterval(timer);
                         timer = setInterval(function() {
                             self.postMessage('tick');
-                        }, 400);
+                        }, 500);
                     }
                 };
             `], { type: 'application/javascript' });
             var backgroundWorker = new Worker(URL.createObjectURL(workerBlob));
             backgroundWorker.onmessage = function () {
                 runBackgroundWatchdogTick();
+                if (window._studyLoopTick) {
+                    try { window._studyLoopTick(); } catch (_) {}
+                }
             };
             backgroundWorker.postMessage('start');
             console.log("[enetHelper] 独立 Web Worker 后台不受控时钟已就绪");
         } catch (e) {
             console.warn("[enetHelper] Worker 创建异常，回退常规定时器", e);
-            setInterval(runBackgroundWatchdogTick, 500);
+            setInterval(function () {
+                runBackgroundWatchdogTick();
+                if (window._studyLoopTick) {
+                    try { window._studyLoopTick(); } catch (_) {}
+                }
+            }, 500);
         }
 
         setInterval(function () {
@@ -472,8 +473,60 @@
         speed: parseFloat(localStorage.getItem('enet_custom_speed') || '1.0'),
         autoNext: localStorage.getItem('enet_auto_next') !== 'false',
         crossCourse: localStorage.getItem('enet_cross_course') !== 'false',
-        autoMute: localStorage.getItem('enet_auto_mute') !== 'false'
+        autoMute: localStorage.getItem('enet_auto_mute') !== 'false',
+        refreshMinutes: parseInt(localStorage.getItem('enet_refresh_minutes') || '20', 10)
     };
+
+    // =========================================================================
+    // 定时刷新与断点续播管理 (防止长时间播放内存泄漏、视频缓冲锁死)
+    // =========================================================================
+    var lastPeriodicRefreshTime = Date.now();
+
+    function refreshProgressPage(video, reason) {
+        try {
+            var cur = (video && Number.isFinite(video.currentTime)) ? Math.max(0, video.currentTime - 1) : 0;
+            var resumeData = {
+                url: window.location.href,
+                time: cur,
+                timestamp: Date.now(),
+                reason: reason || '常规刷新'
+            };
+            sessionStorage.setItem('enet_refresh_resume', JSON.stringify(resumeData));
+            console.log("[enetHelper] 已暂存断点信息准备刷新页面: ", resumeData);
+        } catch (_) {}
+        window.location.reload();
+    }
+    window._refreshProgressPage = refreshProgressPage;
+
+    function restorePlaybackPosition(video) {
+        if (!video || video._enetRestored) return;
+        try {
+            var raw = sessionStorage.getItem('enet_refresh_resume');
+            if (!raw) return;
+            var data = JSON.parse(raw);
+            if (data && (Date.now() - data.timestamp < 180000)) { // 3分钟内断点有效
+                if (data.time > 0 && Math.abs(video.currentTime - data.time) > 2) {
+                    video.currentTime = data.time;
+                    console.log("[enetHelper] 成功从断点恢复播放进度: " + data.time.toFixed(1) + "s (原因: " + data.reason + ")");
+                    showStatus('已恢复断点进度: ' + Math.floor(data.time) + 's (' + data.reason + ')');
+                }
+            }
+            sessionStorage.removeItem('enet_refresh_resume');
+        } catch (_) {}
+        video._enetRestored = true;
+    }
+
+    function maybePeriodicRefresh(video, videoPercent) {
+        if (!config.refreshMinutes || config.refreshMinutes <= 0) return;
+        // 如果视频接近完播 (>= 98%)，不刷新，留给自动切节/跨课
+        if (!video || video.paused || video.ended || videoPercent >= 98) return;
+        var elapsedMs = Date.now() - lastPeriodicRefreshTime;
+        var limitMs = config.refreshMinutes * 60 * 1000;
+        if (elapsedMs >= limitMs) {
+            console.log("[enetHelper] 达到定时刷新周期 (" + config.refreshMinutes + " 分钟)，执行断点平滑刷新...");
+            refreshProgressPage(video, '定时刷新');
+        }
+    }
 
     function saveTopicCourses(topicId, data) {
         if (!topicId || !data || !Array.isArray(data.courses)) return;
@@ -516,13 +569,8 @@
         if (!config.enabled || window._allowUserPause || window._isSeeking || video.ended || !video.paused ||
             video._studyPlayPending || Date.now() < (video._studyRetryAfter || 0)) return;
 
-        if (window._enetGainNode) {
-            window._enetGainNode.gain.value = config.autoMute ? 0.0 : 1.0;
-            video.muted = false;
-        } else if (config.autoMute) {
-            video.muted = false;
-            video.volume = 0.0001;
-        }
+        applyVideoMute(video);
+        restorePlaybackPosition(video);
 
         if (video.readyState < 2) return;
 
@@ -566,8 +614,8 @@
         return getQueryParam('courseId') || '';
     }
 
-    // 主巡检定时调度 (每 600ms 检查一次当前页面状态)
-    setInterval(function () {
+    // 主巡检定时调度 (前台 600ms 定时器 + 后台由 Worker 驱动双保险)
+    function studyLoop() {
         createUI();
 
         var pathname = window.location.pathname;
@@ -577,7 +625,9 @@
         } else if (pathname.includes('/courses/watch')) {
             handleWatchPage();
         }
-    }, 600);
+    }
+    window._studyLoopTick = studyLoop;
+    setInterval(studyLoop, 600);
 
     // =========================================================================
     // 3.1 专题课程目录页处理逻辑 (/courses/detail)
@@ -695,6 +745,8 @@
             return;
         }
 
+        restorePlaybackPosition(video);
+
         if (!isNavigating && config.enabled) {
             window._studyAssistantPlay(video);
         }
@@ -702,6 +754,8 @@
         var duration = video.duration || 0;
         var curTime = video.currentTime || 0;
         var videoPercent = duration > 0 ? (curTime / duration) * 100 : 0;
+
+        maybePeriodicRefresh(video, videoPercent);
 
         var lessonButtons = Array.from(document.querySelectorAll('button[data-lesson-index]'));
         var currentIndex = -1;
@@ -729,7 +783,12 @@
         if (window._allowUserPause) {
             showStatus('已手动暂停');
         } else if (!video.paused) {
-            showStatus('后台常态播放中 · 切换应用/最小化均不会中断');
+            var refreshTip = '';
+            if (config.refreshMinutes > 0) {
+                var leftMin = Math.max(1, Math.round((config.refreshMinutes * 60 * 1000 - (Date.now() - lastPeriodicRefreshTime)) / 60000));
+                refreshTip = ' · ' + leftMin + 'm后定时刷新';
+            }
+            showStatus('后台常态播放中 · 切换标签/最小化不中断' + refreshTip);
         }
 
         if ((videoPercent >= 99.2 || video.ended) && config.autoNext && !isNavigating) {
@@ -775,13 +834,7 @@
                         isNavigating = false;
                         var v = document.querySelector('video');
                         if (v) {
-                            if (window._enetGainNode) {
-                                window._enetGainNode.gain.value = config.autoMute ? 0.0 : 1.0;
-                                v.muted = false;
-                            } else if (config.autoMute) {
-                                v.muted = false;
-                                v.volume = 0.0001;
-                            }
+                            applyVideoMute(v);
                             if (config.speed) v.playbackRate = config.speed;
                             v.play().catch(function () {});
                         }
@@ -874,7 +927,7 @@
                     <div id="hud-drag-handle" style="margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; cursor: grab;" title="按住拖拽移动面板">
                         <div style="display: flex; align-items: center; gap: 6px;">
                             <span style="font-weight: 800; font-size: 13px; color: #0284c7; letter-spacing: -0.2px;">高校网培助手</span>
-                            <span style="font-size: 10px; background: #e0f2fe; color: #0369a1; padding: 1px 5px; border-radius: 4px; font-weight: 600;">V1.2</span>
+                            <span style="font-size: 10px; background: #e0f2fe; color: #0369a1; padding: 1px 5px; border-radius: 4px; font-weight: 600;">V1.3</span>
                         </div>
                         <div style="display: flex; gap: 5px; align-items: center;">
                             <button id="btn-master-toggle" style="padding: 2px 8px; border-radius: 5px; font-size: 11px; cursor: pointer; border: none; background: ${config.enabled ? '#0284c7' : '#94a3b8'}; color: #fff; font-weight: 600;">
@@ -906,7 +959,7 @@
                     </button>
 
                     <!-- 倍速调节模块 -->
-                    <div style="background: #f8fafc; border: 1px solid #f1f5f9; border-radius: 6px; padding: 7px; margin-bottom: 8px;">
+                    <div style="background: #f8fafc; border: 1px solid #f1f5f9; border-radius: 6px; padding: 7px; margin-bottom: 6px;">
                         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
                             <span style="font-size: 11px; color: #475569; font-weight: 600;">播放倍速:</span>
                             <div style="display: flex; align-items: center; gap: 3px;">
@@ -922,7 +975,21 @@
                         </div>
                     </div>
 
-                    <!-- 开关控制行 (小节连播 / 跨课连播 / 软静音) -->
+                    <!-- 定时刷新模块 (防止长时间缓冲卡死与内存泄漏) -->
+                    <div style="background: #f8fafc; border: 1px solid #f1f5f9; border-radius: 6px; padding: 6px 7px; margin-bottom: 8px;">
+                        <div style="display: flex; justify-content: space-between; align-items: center;">
+                            <span style="font-size: 11px; color: #475569; font-weight: 600;">定时刷新防卡:</span>
+                            <select id="select-refresh-minutes" style="padding: 1px 4px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 11px; color: #0284c7; font-weight: 600; background: #fff; cursor: pointer;">
+                                <option value="0" ${config.refreshMinutes === 0 ? 'selected' : ''}>已关闭</option>
+                                <option value="10" ${config.refreshMinutes === 10 ? 'selected' : ''}>10 分钟</option>
+                                <option value="20" ${config.refreshMinutes === 20 ? 'selected' : ''}>20 分钟 (推荐)</option>
+                                <option value="30" ${config.refreshMinutes === 30 ? 'selected' : ''}>30 分钟</option>
+                                <option value="45" ${config.refreshMinutes === 45 ? 'selected' : ''}>45 分钟</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <!-- 开关控制行 (小节连播 / 跨课连播 / 静音) -->
                     <div style="display: flex; gap: 4px; margin-bottom: 6px;">
                         <button id="btn-toggle-next" style="flex: 1; padding: 5px 2px; font-size: 10px; border: 1px solid #cbd5e1; border-radius: 5px; cursor: pointer; background: ${config.autoNext ? '#e0f2fe' : '#f8fafc'}; color: ${config.autoNext ? '#0369a1' : '#64748b'}; font-weight: 600;">
                             小节连播: ${config.autoNext ? '开' : '关'}
@@ -930,8 +997,8 @@
                         <button id="btn-toggle-cross" style="flex: 1.1; padding: 5px 2px; font-size: 10px; border: 1px solid #cbd5e1; border-radius: 5px; cursor: pointer; background: ${config.crossCourse ? '#e0f2fe' : '#f8fafc'}; color: ${config.crossCourse ? '#0369a1' : '#64748b'}; font-weight: 600;">
                             跨课连播: ${config.crossCourse ? '开' : '关'}
                         </button>
-                        <button id="btn-toggle-mute" style="flex: 0.9; padding: 5px 2px; font-size: 10px; border: 1px solid #cbd5e1; border-radius: 5px; cursor: pointer; background: ${config.autoMute ? '#dcfce7' : '#fee2e2'}; color: ${config.autoMute ? '#15803d' : '#b91c1c'}; font-weight: 600;" title="使用WebAudio内部软静音，绝不触发Chromium后台挂起">
-                            软静音: ${config.autoMute ? '开' : '关'}
+                        <button id="btn-toggle-mute" style="flex: 0.9; padding: 5px 2px; font-size: 10px; border: 1px solid #cbd5e1; border-radius: 5px; cursor: pointer; background: ${config.autoMute ? '#dcfce7' : '#fee2e2'}; color: ${config.autoMute ? '#15803d' : '#b91c1c'}; font-weight: 600;" title="切换播放器原生静音">
+                            静音: ${config.autoMute ? '开' : '关'}
                         </button>
                     </div>
 
@@ -957,8 +1024,8 @@
 
                     <!-- 状态指示底栏 -->
                     <div style="display: flex; justify-content: space-between; align-items: center; font-size: 9px; color: #10b981; padding-top: 4px; border-top: 1px solid #f1f5f9;">
-                        <span>● 软静音防挂起激活</span>
-                        <span>● 官方AI题库导出就绪</span>
+                        <span>● 后台保活与自动救活</span>
+                        <span>● 题库大纲全书导出</span>
                     </div>
                 </div>
             </div>
@@ -1122,21 +1189,27 @@
         btnMute.onclick = function () {
             config.autoMute = !config.autoMute;
             localStorage.setItem('enet_auto_mute', String(config.autoMute));
-            btnMute.innerText = '软静音: ' + (config.autoMute ? '开' : '关');
+            btnMute.innerText = '静音: ' + (config.autoMute ? '开' : '关');
             btnMute.style.background = config.autoMute ? '#dcfce7' : '#fee2e2';
             btnMute.style.color = config.autoMute ? '#15803d' : '#b91c1c';
 
-            if (window._enetGainNode) {
-                window._enetGainNode.gain.value = config.autoMute ? 0.0 : 1.0;
-            }
             var v = document.querySelector('video');
             if (v) {
-                v.muted = false;
-                if (!window._enetGainNode) {
-                    v.volume = config.autoMute ? 0.0001 : 1.0;
-                }
+                applyVideoMute(v);
             }
+            showStatus(config.autoMute ? '已开启播放器静音' : '已关闭静音(恢复原声)');
         };
+
+        var selectRefresh = document.getElementById('select-refresh-minutes');
+        if (selectRefresh) {
+            selectRefresh.onchange = function () {
+                var val = parseInt(selectRefresh.value, 10) || 0;
+                config.refreshMinutes = val;
+                localStorage.setItem('enet_refresh_minutes', String(val));
+                lastPeriodicRefreshTime = Date.now();
+                showStatus(val > 0 ? ('已设置定时刷新: 每 ' + val + ' 分钟') : '已关闭定时刷新');
+            };
+        }
 
         var btnPip = document.getElementById('btn-toggle-pip');
         btnPip.onclick = async function () {
