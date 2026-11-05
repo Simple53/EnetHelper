@@ -2,7 +2,7 @@
 
 [![Platform](https://img.shields.io/badge/Platform-Tampermonkey%20%7C%20Violentmonkey-green.svg)]()
 [![Status](https://img.shields.io/badge/Status-Active-brightgreen.svg)]()
-[![Version](https://img.shields.io/badge/Version-V1.2-blue.svg)]()
+[![Version](https://img.shields.io/badge/Version-V1.3.0-blue.svg)]()
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 
 > 专为 **全国高校教师网络培训中心平台（aigc.enetedu.com）** 打造的全自动学习播放与课程知识库增强脚本。  
@@ -10,7 +10,27 @@
 
 ---
 
-## 🌟 V1.2 重磅新增：一键导出全课程官方大纲与题库全书
+## 🌟 V1.3.0 重磅升级：彻底攻克切标签页停播与缓冲卡死救活
+
+针对“切换标签页后播放助手失效暂停”、“视频流加载缓冲失败卡死”的问题，V1.3.0 进行了底层时钟重构与异常自动恢复：
+
+### 1. 彻底解决切标签页/后台停播的深层根因
+- **解除 Web Audio 解码时钟死锁**：早期通过 `AudioContext.createMediaElementSource(video)` 实现静音，但 Chrome 内核在后台标签页静音时会挂起 Web Audio 的 destination pump，反向锁死 `<video>` 的解码时钟（表现为 currentTime 冻结、看似切屏就停）。V1.3.0 回归原生静音时钟，保留独立微音频振荡器保活系统音频通道，解码时钟永不锁死。
+- **全域 EventTarget 切屏事件阻断**：不再仅局限于 `window`/`document`，而是面向所有 DOM 容器（包括 React 根节点、Aliplayer 外层容器）彻底拦截 `blur`、`visibilitychange`、`pagehide` 等事件的注册与冒泡，让播放器无法感知任何切屏动作。
+- **Aliplayer 外部 pause 拦截**：底层代理 Aliplayer 播放器实例的 `pause()` 方法，阻断播放器底层和失焦回调主动暂停。
+- **主业务时钟双保险**：由无降频限制的 Web Worker 每 500ms 持续驱动 `runBackgroundWatchdogTick` 与 `studyLoopTick`，即使 Chrome 将标签页定时器降频至数分钟/次，助手依然精准执行完播判定与连播切换。
+
+### 2. 新增定时平滑刷新（断点秒级还原）
+- 针对长时间挂机导致内存泄漏、阿里云 CDN Token 过期等问题，HUD 面板新增「**定时刷新防卡**」下拉设置（可选：关闭 / 10分钟 / 20分钟推荐 / 30分钟 / 45分钟）。
+- 刷新前自动通过 `sessionStorage` 暂存当前播放秒数与课程状态，刷新后自动恢复播放位置，无缝继续播放。
+
+### 3. 视频缓冲超时与加载错误自动救活
+- 实时追踪播放进度：当视频非暂停但时间轴超过 12 秒无推进时，自动执行“微快进 0.1s”踢活视频解码；
+- 若卡死超过 28 秒（CDN 挂死或丢包）或触发视频原生 `error` 事件，助手自动暂存进度并重载页面救活。
+
+---
+
+## 🌟 V1.2 特性：一键导出全课程官方大纲与题库全书
 
 经过对平台接口的深度逆向，平台在每个视频背后早已内置了高精度的 AI 知识资产（无需自己手动转录视频）：
 1. **📌 章节大纲与要点速览（AutoChapters）**：包含视频各阶段核心提要与时间戳（如 `[04:20]`）。
