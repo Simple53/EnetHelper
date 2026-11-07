@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         全国高校网培/AIGC赋能高教 - 学习播放助手(V1.3.0)
+// @name         全国高校网培/AIGC赋能高教 - 学习播放助手(V1.4.0)
 // @namespace    https://github.com/Simple53/enetHelper
-// @version      1.3.0
-// @description  专为全国高校教师网络培训中心平台(aigc.enetedu.com)打造的高效播放助手：彻底解除切屏/切换标签页暂停、全域失焦拦截、原生音视频时钟保活、独立Worker时钟防后台降频、缓冲超时卡死自动刷新救活、可配置定时刷新、多标签页防冲突、画中画支持、小节自动连播、跨课程全自动连播、一键导出所有课程官方结构化大纲与核心问答题库(Markdown/JSON)
+// @version      1.4.0
+// @description  专为全国高校教师网络培训中心平台(aigc.enetedu.com)打造的高效播放助手：打开网页/登录页/课程中心全自动直达播放页开播、双阶激活破局后台永不暂停、全域失焦拦截、原生微音量防Chromium后台休眠、MediaSession系统级托管、独立Worker时钟防降频、常见防作弊弹窗自动点击消除、缓冲超时自动救活、定时平滑刷新、小节连播与跨课全自动连播、一键导出全课大纲题库全书(Markdown/JSON)
 // @author       Simple53
 // @match        *://aigc.enetedu.com/*
 // @match        *://*.enetedu.com/*
@@ -12,7 +12,7 @@
 
 (function () {
     'use strict';
-    console.log("[enetHelper V1.3.0] 全国高校教师网培学习播放助手已启动(切屏后台保活+定时刷新+题库导出)...");
+    console.log("[enetHelper V1.4.0] 全国高校教师网培学习播放助手已启动(开页秒进播放+后台永不暂停+题库导出)...");
 
     // =========================================================================
     // 0. 主页面上下文核心注入：从底层彻底阻断切屏暂停 + 多窗口冲突 + 后台保活
@@ -55,6 +55,14 @@
             return origAddEventListener.apply(this, arguments);
         };
 
+        var origDispatchEvent = EventTarget.prototype.dispatchEvent;
+        EventTarget.prototype.dispatchEvent = function (event) {
+            if (event && event.type && BLOCKED_EVENTS[event.type]) {
+                return false;
+            }
+            return origDispatchEvent.apply(this, arguments);
+        };
+
         // =============================================================
         // 核心突破 2：捕获阶段事件阻断 (双保险，彻底阻绝任何切屏事件传播)
         // =============================================================
@@ -94,20 +102,44 @@
         } catch (e) {}
 
         // =============================================================
-        // 核心突破 4：保持原生视频时钟，避免 Web Audio 劫持导致后台视频时钟冻结
+        // 核心突破 4：原生微音量防休眠 (彻底打破Chromium后台无声视频挂起机制)
         // =============================================================
         function applyVideoMute(video) {
             if (!video) return;
             var autoMute = localStorage.getItem('enet_auto_mute') !== 'false';
             if (autoMute) {
-                video.muted = true;
+                // 关键技术突破：如果设为 video.muted = true，Chromium判定为无声媒体，切到后台会挂起解码！
+                // 必须设为极其微弱的音量(0.0001)且保持 muted=false，物理绝对静音，但浏览器判定为活跃发声媒体豁免后台暂停！
+                video.muted = false;
+                video.volume = 0.0001;
             } else {
                 video.muted = false;
                 video.volume = 1.0;
             }
         }
 
-        // 持续微音频信号保活
+        // 系统级 MediaSession API 持续挂载与防暂停托管
+        function setupMediaSession() {
+            if ('mediaSession' in navigator) {
+                try {
+                    navigator.mediaSession.playbackState = 'playing';
+                    var resumePlay = function () {
+                        var v = document.querySelector('video');
+                        if (v && window._masterEnabled && !window._allowUserPause) {
+                            try { v.play(); } catch (_) {}
+                        }
+                    };
+                    navigator.mediaSession.setActionHandler('pause', function () {
+                        if (window._allowUserPause) return;
+                        console.log("[enetHelper] 拦截系统级 MediaSession pause 指令，维持播放");
+                        resumePlay();
+                    });
+                    navigator.mediaSession.setActionHandler('play', resumePlay);
+                } catch (_) {}
+            }
+        }
+
+        // 持续微音频信号保活 (白噪音/微弱振荡维持系统音频通道畅通)
         function initConstantWakeOscillator() {
             try {
                 var AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -129,9 +161,27 @@
             } catch (_) {}
         }
 
+        // 自动侦测并关闭常见防作弊/继续观看/题目弹窗
+        function dismissOverlayDialogs() {
+            var modalButtons = Array.from(document.querySelectorAll('button, div[role="button"], a.ant-btn'));
+            for (var i = 0; i < modalButtons.length; i++) {
+                var btn = modalButtons[i];
+                var text = (btn.innerText || '').trim();
+                if (/^(确定|继续学习|继续播放|我知道了|开始播放|知道了|提交|跳过|关闭|确认)$/i.test(text) ||
+                    text.includes('继续学习') || text.includes('继续播放') || text.includes('我知道了')) {
+                    var modal = btn.closest('[class*="modal"], [class*="dialog"], [class*="popup"], [class*="alert"], [class*="confirm"]');
+                    if (modal || btn.offsetParent !== null) {
+                        console.log("[enetHelper] 自动点击继续学习/防作弊弹窗按钮: " + text);
+                        try { btn.click(); } catch (_) {}
+                    }
+                }
+            }
+        }
+
         ['click', 'keydown', 'scroll', 'pointerdown'].forEach(function (evt) {
             window.addEventListener(evt, function () {
                 initConstantWakeOscillator();
+                setupMediaSession();
                 if (window._enetAudioCtx && window._enetAudioCtx.state === 'suspended') {
                     window._enetAudioCtx.resume().catch(function () {});
                 }
@@ -237,6 +287,16 @@
                             }
                             return origPlayerPause.apply(this, arguments);
                         };
+                        if (typeof player.on === 'function') {
+                            player.on('pause', function () {
+                                if (window._masterEnabled && !window._allowUserPause) {
+                                    console.log("[enetHelper] Aliplayer 内部触发 pause 事件，自动立即唤醒 play()");
+                                    setTimeout(function () {
+                                        try { player.play(); } catch (_) {}
+                                    }, 60);
+                                }
+                            });
+                        }
                     } catch (_) {}
                     if (callback) callback(player);
                 });
@@ -357,6 +417,9 @@
         var lastAdvanceAt = Date.now();
 
         function runBackgroundWatchdogTick() {
+            dismissOverlayDialogs();
+            setupMediaSession();
+
             var v = document.querySelector('video');
             if (!v) return;
 
@@ -373,9 +436,10 @@
                         });
                     }
                 });
-                ['loadedmetadata', 'canplay'].forEach(function (type) {
+                ['loadedmetadata', 'canplay', 'loadeddata', 'playing'].forEach(function (type) {
                     origAddEventListener.call(v, type, function () {
                         applyVideoMute(v);
+                        setupMediaSession();
                         window._studyAssistantPlay && window._studyAssistantPlay(v);
                     });
                 });
@@ -468,13 +532,16 @@
     // =========================================================================
     // 1. 配置管理与数据持久化
     // =========================================================================
+    var DEFAULT_TOPIC_ID = 'future-teacher-topic-180201';
+
     var config = {
         enabled: localStorage.getItem('enet_master_enabled') !== 'false',
         speed: parseFloat(localStorage.getItem('enet_custom_speed') || '1.0'),
         autoNext: localStorage.getItem('enet_auto_next') !== 'false',
         crossCourse: localStorage.getItem('enet_cross_course') !== 'false',
         autoMute: localStorage.getItem('enet_auto_mute') !== 'false',
-        refreshMinutes: parseInt(localStorage.getItem('enet_refresh_minutes') || '20', 10)
+        refreshMinutes: parseInt(localStorage.getItem('enet_refresh_minutes') || '20', 10),
+        autoJumpPlay: localStorage.getItem('enet_auto_jump_play') !== 'false'
     };
 
     // =========================================================================
@@ -563,32 +630,57 @@
     }
 
     // =========================================================================
-    // 2. 播放动作执行器
+    // 2. 强力双阶启动与自动解挂播放器 (彻底攻克后台播放被暂停)
     // =========================================================================
     window._studyAssistantPlay = function (video) {
-        if (!config.enabled || window._allowUserPause || window._isSeeking || video.ended || !video.paused ||
-            video._studyPlayPending || Date.now() < (video._studyRetryAfter || 0)) return;
+        if (!config.enabled || window._allowUserPause || window._isSeeking || video.ended) return;
+        if (!video.paused && video.currentTime > 0) return;
+
+        // 解除卡死保护：若处于 pending 超过 1.2 秒自动强制重置
+        if (video._studyPlayPending && Date.now() - (video._studyPlayPendingAt || 0) > 1200) {
+            video._studyPlayPending = false;
+        }
+        if (video._studyPlayPending) return;
 
         applyVideoMute(video);
         restorePlaybackPosition(video);
-
-        if (video.readyState < 2) return;
+        setupMediaSession();
 
         video._studyPlayPending = true;
+        video._studyPlayPendingAt = Date.now();
+
         try {
-            Promise.resolve(video.play()).then(function () {
+            var playPromise = video.play();
+            if (playPromise && typeof playPromise.then === 'function') {
+                playPromise.then(function () {
+                    video._studyPlayPending = false;
+                    applyVideoMute(video);
+                    if (window._enetAudioCtx && window._enetAudioCtx.state === 'suspended') {
+                        window._enetAudioCtx.resume().catch(function () {});
+                    }
+                    if (window._currentAliplayer && typeof window._currentAliplayer.play === 'function') {
+                        try { window._currentAliplayer.play(); } catch (_) {}
+                    }
+                }).catch(function (err) {
+                    console.warn("[enetHelper] 直接播放被Chrome策略拦截，执行静音降级强制破局: ", err);
+                    video.muted = true;
+                    var retryPromise = video.play();
+                    if (retryPromise && typeof retryPromise.then === 'function') {
+                        retryPromise.then(function () {
+                            video._studyPlayPending = false;
+                            setTimeout(function () { applyVideoMute(video); }, 300);
+                        }).catch(function () {
+                            video._studyPlayPending = false;
+                        });
+                    } else {
+                        video._studyPlayPending = false;
+                    }
+                });
+            } else {
                 video._studyPlayPending = false;
-                if (window._enetAudioCtx && window._enetAudioCtx.state === 'suspended') {
-                    window._enetAudioCtx.resume().catch(function () {});
-                }
-            }).catch(function () {
-                video._studyPlayPending = false;
-                video._studyRetryAfter = Date.now() + 1500;
-                showStatus('自动播放受阻，请在页面任意位置点击一次激活');
-            });
-        } catch (_) {
+            }
+        } catch (e) {
             video._studyPlayPending = false;
-            video._studyRetryAfter = Date.now() + 1500;
         }
     };
 
@@ -614,16 +706,56 @@
         return getQueryParam('courseId') || '';
     }
 
+    // =========================================================================
+    // 3. 全局路由与智能直达调度 (登录页/课程中心/详情页 全自动直接跳转播放页)
+    // =========================================================================
+    var autoJumpScheduled = false;
+
+    function handleLoginPage() {
+        var token = window._enetAuthToken || localStorage.getItem('token') || localStorage.getItem('enet_auth_token') || sessionStorage.getItem('token');
+        var isFormPresent = document.querySelector('input[type="password"], button[type="submit"]');
+
+        // 如果已登录或表单已被隐藏/消失
+        if (token || !isFormPresent) {
+            var lastWatchUrl = localStorage.getItem('enet_last_watch_url');
+            var target = lastWatchUrl || ('/courses/detail/?id=' + DEFAULT_TOPIC_ID);
+            showStatus('已检测到登录，正在自动直达播放页面...');
+            if (!isNavigating) {
+                isNavigating = true;
+                setTimeout(function () {
+                    window.location.replace(target);
+                }, 600);
+            }
+        }
+    }
+
+    function handleCoursesCenterPage() {
+        if (!config.autoJumpPlay || isNavigating) return;
+
+        var lastWatchUrl = localStorage.getItem('enet_last_watch_url');
+        var target = lastWatchUrl || ('/courses/detail/?id=' + DEFAULT_TOPIC_ID);
+
+        showStatus('已进入课程中心，正在直接跳转至学习播放页...');
+        isNavigating = true;
+        setTimeout(function () {
+            window.location.replace(target);
+        }, 500);
+    }
+
     // 主巡检定时调度 (前台 600ms 定时器 + 后台由 Worker 驱动双保险)
     function studyLoop() {
         createUI();
 
         var pathname = window.location.pathname;
 
-        if (pathname.includes('/courses/detail')) {
-            handleDetailPage();
+        if (pathname.includes('/login') || (pathname === '/' && document.querySelector('input[type="password"]'))) {
+            handleLoginPage();
         } else if (pathname.includes('/courses/watch')) {
             handleWatchPage();
+        } else if (pathname.includes('/courses/detail')) {
+            handleDetailPage();
+        } else if (pathname.startsWith('/courses') || pathname === '/' || pathname === '') {
+            handleCoursesCenterPage();
         }
     }
     window._studyLoopTick = studyLoop;
@@ -633,8 +765,7 @@
     // 3.1 专题课程目录页处理逻辑 (/courses/detail)
     // =========================================================================
     function handleDetailPage() {
-        var topicId = getCurrentTopicId();
-        if (!topicId) return;
+        var topicId = getCurrentTopicId() || DEFAULT_TOPIC_ID;
 
         var courseLinks = Array.from(document.querySelectorAll('a[href*="/courses/watch"]'));
         if (courseLinks.length > 0) {
@@ -664,7 +795,25 @@
                 });
             }
 
-            injectDetailStartButton(topicId, courses);
+            var uncompleted = courses.filter(function (c) { return !c.completed; });
+            var targetCourse = uncompleted[0] || courses[0];
+
+            injectDetailStartButton(topicId, courses, targetCourse);
+
+            // 核心重点：如果开启了自动进播放页且未在导航中，自动秒进播放！
+            if (config.autoJumpPlay && !isNavigating && !autoJumpScheduled && targetCourse) {
+                autoJumpScheduled = true;
+                showStatus('⚡ 自动寻路就绪，即将进入播放页: ' + targetCourse.title);
+                setTimeout(function () {
+                    if (sessionStorage.getItem('enet_cancel_autojump') === 'true') {
+                        sessionStorage.removeItem('enet_cancel_autojump');
+                        autoJumpScheduled = false;
+                        return;
+                    }
+                    isNavigating = true;
+                    window.location.href = '/courses/watch?courseId=' + encodeURIComponent(targetCourse.id) + '&topicId=' + encodeURIComponent(topicId);
+                }, 800);
+            }
         }
 
         var completedCount = 0;
@@ -678,13 +827,13 @@
         updateUI(0, 0, '专题目录', '共 ' + totalCount + ' 门 · 已完成 ' + completedCount + ' 门');
     }
 
-    function injectDetailStartButton(topicId, courses) {
+    function injectDetailStartButton(topicId, courses, targetCourse) {
         if (document.getElementById('enet-auto-start-banner')) return;
         var headerSection = document.querySelector('main h2')?.parentElement;
         if (!headerSection) return;
 
         var uncompleted = courses.filter(function (c) { return !c.completed; });
-        var targetCourse = uncompleted[0] || courses[0];
+        if (!targetCourse) targetCourse = uncompleted[0] || courses[0];
 
         var banner = document.createElement('div');
         banner.id = 'enet-auto-start-banner';
@@ -692,7 +841,7 @@
 
         var titleSpan = document.createElement('div');
         titleSpan.style.cssText = 'min-width: 240px; flex: 1;';
-        titleSpan.innerHTML = '<strong style="font-size: 14px; display: block; margin-bottom: 3px;">⚡ 学习播放与知识库助手就绪</strong><span style="font-size: 12px; opacity: 0.92;">本专题共 ' + courses.length + ' 门课程（待学 ' + uncompleted.length + ' 门）。可开启全自动跨课连播，或直接一键导出全专题官方题库与大纲！</span>';
+        titleSpan.innerHTML = '<strong style="font-size: 14px; display: block; margin-bottom: 3px;">⚡ 学习播放与知识库助手已就绪</strong><span style="font-size: 12px; opacity: 0.92;">本专题共 ' + courses.length + ' 门课程（待学 ' + uncompleted.length + ' 门）。助手已配置为开页全自动进入播放页！</span>';
 
         var btnGroup = document.createElement('div');
         btnGroup.style.cssText = 'display: flex; gap: 8px; align-items: center;';
@@ -709,13 +858,13 @@
         // 按钮 2：一键开启跨课连播
         var startBtn = document.createElement('button');
         startBtn.type = 'button';
-        startBtn.innerText = uncompleted.length > 0 ? '🚀 一键开启跨课连播' : '🔄 重新自动播放全部';
+        startBtn.innerText = uncompleted.length > 0 ? '🚀 立即进入播放' : '🔄 重新自动播放全部';
         startBtn.style.cssText = 'padding: 8px 16px; background: #fff; color: #0284c7; font-weight: 700; font-size: 13px; border: none; border-radius: 6px; cursor: pointer; white-space: nowrap; transition: transform 0.15s; box-shadow: 0 2px 8px rgba(0,0,0,0.1);';
         startBtn.onmouseover = function () { startBtn.style.transform = 'scale(1.03)'; };
         startBtn.onmouseout = function () { startBtn.style.transform = 'scale(1)'; };
         startBtn.onclick = function () {
             if (!targetCourse) return;
-            showStatus('正在自动跳转至第一门课程: ' + targetCourse.title);
+            showStatus('正在跳转至课程: ' + targetCourse.title);
             window.location.href = '/courses/watch?courseId=' + encodeURIComponent(targetCourse.id) + '&topicId=' + encodeURIComponent(topicId);
         };
 
@@ -734,6 +883,16 @@
         var video = document.querySelector('video');
         var topicId = getCurrentTopicId();
         var courseId = getCurrentCourseId();
+
+        // 实时记录最新播放地址，供登录页与课程中心秒跳直达
+        if (courseId || topicId) {
+            try {
+                localStorage.setItem('enet_last_watch_url', window.location.href);
+                localStorage.setItem('enet_last_topic_id', topicId || '');
+                localStorage.setItem('enet_last_course_id', courseId || '');
+                localStorage.setItem('enet_last_watch_at', String(Date.now()));
+            } catch (_) {}
+        }
 
         if (topicId && !getTopicCourses(topicId)) {
             fetchTopicCoursesDirectly(topicId);
@@ -927,7 +1086,7 @@
                     <div id="hud-drag-handle" style="margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; cursor: grab;" title="按住拖拽移动面板">
                         <div style="display: flex; align-items: center; gap: 6px;">
                             <span style="font-weight: 800; font-size: 13px; color: #0284c7; letter-spacing: -0.2px;">高校网培助手</span>
-                            <span style="font-size: 10px; background: #e0f2fe; color: #0369a1; padding: 1px 5px; border-radius: 4px; font-weight: 600;">V1.3</span>
+                            <span style="font-size: 10px; background: #e0f2fe; color: #0369a1; padding: 1px 5px; border-radius: 4px; font-weight: 600;">V1.4</span>
                         </div>
                         <div style="display: flex; gap: 5px; align-items: center;">
                             <button id="btn-master-toggle" style="padding: 2px 8px; border-radius: 5px; font-size: 11px; cursor: pointer; border: none; background: ${config.enabled ? '#0284c7' : '#94a3b8'}; color: #fff; font-weight: 600;">
@@ -989,21 +1148,24 @@
                         </div>
                     </div>
 
-                    <!-- 开关控制行 (小节连播 / 跨课连播 / 静音) -->
-                    <div style="display: flex; gap: 4px; margin-bottom: 6px;">
+                    <!-- 开关控制行 1 (小节连播 / 跨课连播 / 开页秒跳) -->
+                    <div style="display: flex; gap: 4px; margin-bottom: 5px;">
                         <button id="btn-toggle-next" style="flex: 1; padding: 5px 2px; font-size: 10px; border: 1px solid #cbd5e1; border-radius: 5px; cursor: pointer; background: ${config.autoNext ? '#e0f2fe' : '#f8fafc'}; color: ${config.autoNext ? '#0369a1' : '#64748b'}; font-weight: 600;">
                             小节连播: ${config.autoNext ? '开' : '关'}
                         </button>
-                        <button id="btn-toggle-cross" style="flex: 1.1; padding: 5px 2px; font-size: 10px; border: 1px solid #cbd5e1; border-radius: 5px; cursor: pointer; background: ${config.crossCourse ? '#e0f2fe' : '#f8fafc'}; color: ${config.crossCourse ? '#0369a1' : '#64748b'}; font-weight: 600;">
+                        <button id="btn-toggle-cross" style="flex: 1; padding: 5px 2px; font-size: 10px; border: 1px solid #cbd5e1; border-radius: 5px; cursor: pointer; background: ${config.crossCourse ? '#e0f2fe' : '#f8fafc'}; color: ${config.crossCourse ? '#0369a1' : '#64748b'}; font-weight: 600;">
                             跨课连播: ${config.crossCourse ? '开' : '关'}
                         </button>
-                        <button id="btn-toggle-mute" style="flex: 0.9; padding: 5px 2px; font-size: 10px; border: 1px solid #cbd5e1; border-radius: 5px; cursor: pointer; background: ${config.autoMute ? '#dcfce7' : '#fee2e2'}; color: ${config.autoMute ? '#15803d' : '#b91c1c'}; font-weight: 600;" title="切换播放器原生静音">
-                            静音: ${config.autoMute ? '开' : '关'}
+                        <button id="btn-toggle-autojump" style="flex: 1.1; padding: 5px 2px; font-size: 10px; border: 1px solid #cbd5e1; border-radius: 5px; cursor: pointer; background: ${config.autoJumpPlay ? '#e0f2fe' : '#f8fafc'}; color: ${config.autoJumpPlay ? '#0369a1' : '#64748b'}; font-weight: 600;" title="打开任意课程列表或登录页自动秒跳入播放页">
+                            开页直达: ${config.autoJumpPlay ? '开' : '关'}
                         </button>
                     </div>
 
-                    <!-- 辅助操作行 (画中画置顶 / 下一小节 / 下一课程) -->
+                    <!-- 开关控制行 2 (静音 / 画中画 / 手动切集) -->
                     <div style="display: flex; gap: 4px; margin-bottom: 6px;">
+                        <button id="btn-toggle-mute" style="flex: 0.9; padding: 5px 2px; font-size: 10px; border: 1px solid #cbd5e1; border-radius: 5px; cursor: pointer; background: ${config.autoMute ? '#dcfce7' : '#fee2e2'}; color: ${config.autoMute ? '#15803d' : '#b91c1c'}; font-weight: 600;" title="切换播放器原生静音">
+                            静音: ${config.autoMute ? '开' : '关'}
+                        </button>
                         <button id="btn-toggle-pip" style="flex: 1; padding: 4px; font-size: 10px; border: 1px solid #fbcfe8; border-radius: 4px; cursor: pointer; background: #fdf2f8; color: #be185d; font-weight: 600;" title="开启画中画小窗，强行保持系统级最高渲染优先">
                             📺 画中画
                         </button>
@@ -1024,8 +1186,8 @@
 
                     <!-- 状态指示底栏 -->
                     <div style="display: flex; justify-content: space-between; align-items: center; font-size: 9px; color: #10b981; padding-top: 4px; border-top: 1px solid #f1f5f9;">
-                        <span>● 后台保活与自动救活</span>
-                        <span>● 题库大纲全书导出</span>
+                        <span>● 后台永不休眠保活</span>
+                        <span>● 开页直达与题库全书</span>
                     </div>
                 </div>
             </div>
@@ -1184,6 +1346,18 @@
             btnCross.style.background = config.crossCourse ? '#e0f2fe' : '#f8fafc';
             btnCross.style.color = config.crossCourse ? '#0369a1' : '#64748b';
         };
+
+        var btnAutoJump = document.getElementById('btn-toggle-autojump');
+        if (btnAutoJump) {
+            btnAutoJump.onclick = function () {
+                config.autoJumpPlay = !config.autoJumpPlay;
+                localStorage.setItem('enet_auto_jump_play', String(config.autoJumpPlay));
+                btnAutoJump.innerText = '开页直达: ' + (config.autoJumpPlay ? '开' : '关');
+                btnAutoJump.style.background = config.autoJumpPlay ? '#e0f2fe' : '#f8fafc';
+                btnAutoJump.style.color = config.autoJumpPlay ? '#0369a1' : '#64748b';
+                showStatus(config.autoJumpPlay ? '已开启打开网页直达播放页' : '已关闭自动直达播放页');
+            };
+        }
 
         var btnMute = document.getElementById('btn-toggle-mute');
         btnMute.onclick = function () {
