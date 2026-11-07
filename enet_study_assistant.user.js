@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         全国高校网培/AIGC赋能高教 - 学习播放助手(V1.4.0)
+// @name         全国高校网培/AIGC赋能高教 - 学习播放助手(V1.4.1)
 // @namespace    https://github.com/Simple53/enetHelper
-// @version      1.4.0
-// @description  专为全国高校教师网络培训中心平台(aigc.enetedu.com)打造的高效播放助手：打开网页/登录页/课程中心全自动直达播放页开播、双阶激活破局后台永不暂停、全域失焦拦截、原生微音量防Chromium后台休眠、MediaSession系统级托管、独立Worker时钟防降频、常见防作弊弹窗自动点击消除、缓冲超时自动救活、定时平滑刷新、小节连播与跨课全自动连播、一键导出全课大纲题库全书(Markdown/JSON)
+// @version      1.4.1
+// @description  专为全国高校教师网络培训中心平台(aigc.enetedu.com)打造的高效播放助手：课程中心多课程智能扫描未完成自动进入、打开网页/登录页秒进播放页开播、双阶激活破局后台永不暂停、全域失焦拦截、原生微音量防Chromium后台休眠、MediaSession系统级托管、独立Worker时钟防降频、常见防作弊弹窗自动点击消除、缓冲超时自动救活、定时平滑刷新、小节连播与跨课全自动连播、一键导出全课大纲题库全书(Markdown/JSON)
 // @author       Simple53
 // @match        *://aigc.enetedu.com/*
 // @match        *://*.enetedu.com/*
@@ -12,7 +12,7 @@
 
 (function () {
     'use strict';
-    console.log("[enetHelper V1.4.0] 全国高校教师网培学习播放助手已启动(开页秒进播放+后台永不暂停+题库导出)...");
+    console.log("[enetHelper V1.4.1] 全国高校教师网培学习播放助手已启动(多课程智能扫描+开页秒进播放+后台永不暂停)...");
 
     // =========================================================================
     // 0. 主页面上下文核心注入：从底层彻底阻断切屏暂停 + 多窗口冲突 + 后台保活
@@ -729,17 +729,202 @@
         }
     }
 
+    var centerJumpScheduled = false;
+
     function handleCoursesCenterPage() {
-        if (!config.autoJumpPlay || isNavigating) return;
+        // 获取所有可能是课程或专题的卡片与链接
+        var linkSelector = 'a[href*="/courses/detail"], a[href*="/courses/watch"], a[href*="courseId="], a[href*="topicId="]';
+        var links = Array.from(document.querySelectorAll(linkSelector));
 
-        var lastWatchUrl = localStorage.getItem('enet_last_watch_url');
-        var target = lastWatchUrl || ('/courses/detail/?id=' + DEFAULT_TOPIC_ID);
+        // 过滤掉导航栏、菜单、页脚等非主体区域链接
+        var courseLinks = links.filter(function (a) {
+            if (a.closest('header, nav, footer, .ant-layout-header, .navbar, .menu')) return false;
+            var href = a.getAttribute('href') || '';
+            return href.includes('/courses/detail') || href.includes('/courses/watch') || href.includes('courseId=') || href.includes('topicId=');
+        });
 
-        showStatus('已进入课程中心，正在直接跳转至学习播放页...');
-        isNavigating = true;
-        setTimeout(function () {
-            window.location.replace(target);
-        }, 500);
+        if (courseLinks.length === 0) {
+            // 宽泛兜底：扫描主内容区域的所有卡片链接
+            var anyCards = Array.from(document.querySelectorAll('main a, .content a, [class*="course"] a, [class*="list"] a'));
+            courseLinks = anyCards.filter(function (a) {
+                var href = a.getAttribute('href') || '';
+                return /courses\/(detail|watch|\d+|[a-zA-Z0-9-]+)/.test(href) && !href.endsWith('/courses') && !href.endsWith('/courses/');
+            });
+        }
+
+        if (courseLinks.length === 0) {
+            showStatus('正在智能扫描页面中的课程列表…');
+            return;
+        }
+
+        // 解析并去重课程信息
+        var courseMap = new Map();
+        courseLinks.forEach(function (a) {
+            var href = a.getAttribute('href') || '';
+            var cleanHref = href.split('#')[0];
+            if (!cleanHref) return;
+
+            // 寻找卡片最外层容器
+            var card = a.closest('.ant-card, [class*="card"], [class*="item"], li, tr') || a;
+            var cardText = (card.innerText || '').replace(/\s+/g, ' ').trim();
+
+            // 提取课程标题
+            var titleEl = card.querySelector('h1, h2, h3, h4, h5, h6, [class*="title"], [class*="name"]') || a;
+            var title = (titleEl.innerText || a.getAttribute('title') || '').trim();
+            if (!title || title.length < 2 || title === '去学习' || title === '继续学习' || title === '详情') {
+                title = (a.innerText || '').trim() || '未命名课程';
+            }
+
+            // 完成状态智能判定
+            var hasCompletedWord = /已完成|100%|已通过|已结业|已学完/.test(cardText);
+            var hasUncompletedWord = /未完成|未开始|进行中|学习中|继续学习|去学习|开始学习/.test(cardText);
+
+            var isCompleted = false;
+            if (hasCompletedWord && !hasUncompletedWord) {
+                isCompleted = true;
+            }
+
+            // 状态优先级判定：进行中(正在学) > 未开始 > 其他
+            var isLearning = /学习中|进行中|继续学习|已学/.test(cardText) && !isCompleted;
+            var isUnstarted = /未开始|开始学习|去学习|0%/.test(cardText) && !isCompleted;
+
+            var key = cleanHref;
+            if (!courseMap.has(key) || (!courseMap.get(key).title && title)) {
+                courseMap.set(key, {
+                    href: cleanHref,
+                    title: title,
+                    cardText: cardText,
+                    completed: isCompleted,
+                    isLearning: isLearning,
+                    isUnstarted: isUnstarted,
+                    element: a
+                });
+            }
+        });
+
+        var allCourses = Array.from(courseMap.values());
+        if (allCourses.length === 0) return;
+
+        // 区分已完成与未完成
+        var uncompleted = allCourses.filter(function (c) { return !c.completed; });
+        var completed = allCourses.filter(function (c) { return c.completed; });
+
+        // 对未完成课程排序：进行中排在最前，其次是未开始
+        uncompleted.sort(function (a, b) {
+            if (a.isLearning && !b.isLearning) return -1;
+            if (!a.isLearning && b.isLearning) return 1;
+            if (a.isUnstarted && !b.isUnstarted) return -1;
+            if (!a.isUnstarted && b.isUnstarted) return 1;
+            return 0;
+        });
+
+        var targetCourse = uncompleted[0];
+
+        // 注入课程中心控制与提示横幅
+        injectCoursesCenterBanner(allCourses, uncompleted, completed, targetCourse);
+
+        updateUI(0, 0, '课程中心', '共 ' + allCourses.length + ' 门 · 待学 ' + uncompleted.length + ' 门');
+
+        // 全部课程已学完
+        if (uncompleted.length === 0) {
+            showStatus('🏆 课程中心全部 ' + allCourses.length + ' 门课程已全部学完！');
+            return;
+        }
+
+        // 存在未完成课程，执行自动寻路与秒进学习
+        if (config.autoJumpPlay && !isNavigating && !centerJumpScheduled && targetCourse) {
+            if (sessionStorage.getItem('enet_cancel_center_jump') === 'true') {
+                showStatus('自动进入已手动暂停 · 点击横幅按钮可随时继续');
+                return;
+            }
+
+            centerJumpScheduled = true;
+            var countdown = 2;
+            showStatus('🎯 锁定未完课程:《' + targetCourse.title + '》，' + countdown + '秒后自动进入学习...');
+
+            var countdownInterval = setInterval(function () {
+                countdown--;
+                if (sessionStorage.getItem('enet_cancel_center_jump') === 'true') {
+                    clearInterval(countdownInterval);
+                    centerJumpScheduled = false;
+                    showStatus('已取消自动进入课程');
+                    return;
+                }
+                if (countdown > 0) {
+                    showStatus('🎯 锁定未完课程:《' + targetCourse.title + '》，' + countdown + '秒后自动进入学习...');
+                } else {
+                    clearInterval(countdownInterval);
+                    if (!isNavigating) {
+                        isNavigating = true;
+                        showStatus('正在自动进入课程: ' + targetCourse.title);
+                        console.log("[enetHelper] 智能扫描选中未完成课程，自动跳转进入: ", targetCourse);
+                        window.location.href = targetCourse.href;
+                    }
+                }
+            }, 1000);
+        }
+    }
+
+    function injectCoursesCenterBanner(allCourses, uncompleted, completed, targetCourse) {
+        if (document.getElementById('enet-course-center-banner')) return;
+
+        var container = document.querySelector('main, .content, #content, .ant-layout-content, body');
+        if (!container) return;
+
+        var banner = document.createElement('div');
+        banner.id = 'enet-course-center-banner';
+        banner.style.cssText = 'margin: 16px 20px; padding: 14px 18px; background: linear-gradient(135deg, #0284c7, #0369a1); border-radius: 12px; color: #fff; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; box-shadow: 0 6px 18px rgba(2, 132, 199, 0.28); z-index: 1000; position: relative; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;';
+
+        var titleSpan = document.createElement('div');
+        titleSpan.style.cssText = 'min-width: 260px; flex: 1;';
+        titleSpan.innerHTML = '<strong style="font-size: 14px; display: block; margin-bottom: 3px;">⚡ 课程中心多课程智能扫描助手已就绪</strong><span style="font-size: 12px; opacity: 0.95;">已扫描到 <b>' + allCourses.length + '</b> 门课程（待学习 <b>' + uncompleted.length + '</b> 门 · 已完成 <b>' + completed.length + '</b> 门）' + (targetCourse ? '。当前锁定未完课程: 《<b>' + targetCourse.title + '</b>》' : '。所有课程已全部学完！') + '</span>';
+
+        var btnGroup = document.createElement('div');
+        btnGroup.style.cssText = 'display: flex; gap: 8px; align-items: center;';
+
+        if (targetCourse) {
+            // 按钮 1：暂停/恢复自动跳转
+            var cancelBtn = document.createElement('button');
+            cancelBtn.type = 'button';
+            var isCancelled = sessionStorage.getItem('enet_cancel_center_jump') === 'true';
+            cancelBtn.innerText = isCancelled ? '▶ 恢复自动进入' : '⏸ 暂停自动跳转';
+            cancelBtn.style.cssText = 'padding: 8px 12px; background: rgba(255,255,255,0.18); border: 1px solid rgba(255,255,255,0.4); color: #fff; font-weight: 600; font-size: 12px; border-radius: 6px; cursor: pointer; white-space: nowrap; transition: all 0.15s;';
+            cancelBtn.onclick = function () {
+                var currentCancel = sessionStorage.getItem('enet_cancel_center_jump') === 'true';
+                if (currentCancel) {
+                    sessionStorage.removeItem('enet_cancel_center_jump');
+                    cancelBtn.innerText = '⏸ 暂停自动跳转';
+                    centerJumpScheduled = false;
+                    showStatus('已恢复自动进入未完课程');
+                } else {
+                    sessionStorage.setItem('enet_cancel_center_jump', 'true');
+                    cancelBtn.innerText = '▶ 恢复自动进入';
+                    showStatus('已暂停自动跳转，您可在此页面自主选课');
+                }
+            };
+
+            // 按钮 2：立即进入学习
+            var startBtn = document.createElement('button');
+            startBtn.type = 'button';
+            startBtn.innerText = '🚀 立即进入继续学习';
+            startBtn.style.cssText = 'padding: 8px 16px; background: #fff; color: #0284c7; font-weight: 700; font-size: 13px; border: none; border-radius: 6px; cursor: pointer; white-space: nowrap; transition: transform 0.15s; box-shadow: 0 2px 8px rgba(0,0,0,0.1);';
+            startBtn.onclick = function () {
+                showStatus('正在进入课程: ' + targetCourse.title);
+                window.location.href = targetCourse.href;
+            };
+
+            btnGroup.appendChild(cancelBtn);
+            btnGroup.appendChild(startBtn);
+        }
+
+        banner.appendChild(titleSpan);
+        banner.appendChild(btnGroup);
+
+        if (container.firstChild) {
+            container.insertBefore(banner, container.firstChild);
+        } else {
+            container.appendChild(banner);
+        }
     }
 
     // 主巡检定时调度 (前台 600ms 定时器 + 后台由 Worker 驱动双保险)
