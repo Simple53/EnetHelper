@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         全国高校网培/AIGC赋能高教 - 学习播放助手(V1.4.1)
+// @name         全国高校网培/AIGC赋能高教 - 学习播放助手(V1.5.0)
 // @namespace    https://github.com/Simple53/enetHelper
-// @version      1.4.1
-// @description  专为全国高校教师网络培训中心平台(aigc.enetedu.com)打造的高效播放助手：课程中心多课程智能扫描未完成自动进入、打开网页/登录页秒进播放页开播、双阶激活破局后台永不暂停、全域失焦拦截、原生微音量防Chromium后台休眠、MediaSession系统级托管、独立Worker时钟防降频、常见防作弊弹窗自动点击消除、缓冲超时自动救活、定时平滑刷新、小节连播与跨课全自动连播、一键导出全课大纲题库全书(Markdown/JSON)
+// @version      1.5.0
+// @description  专为全国高校教师网络培训中心平台(aigc.enetedu.com)打造的高效播放助手：课程中心多课程智能扫描未完成自动进入、打开网页/登录页秒进播放页开播、双阶激活破局后台永不暂停、全域失焦拦截、原生微音量防Chromium后台休眠、MediaSession系统级托管、独立Worker时钟防降频、常见防作弊弹窗自动点击消除、缓冲超时自动救活、定时平滑刷新、小节连播与跨课全自动连播、一键解锁未选修课程、一键导出全课官方大纲题库全书(Markdown/JSON)、全课高清视频批量下载(Aria2/Windows离线断点续传脚本包解决大文件崩溃与目录分类)
 // @author       Simple53
 // @match        *://aigc.enetedu.com/*
 // @match        *://*.enetedu.com/*
@@ -12,7 +12,7 @@
 
 (function () {
     'use strict';
-    console.log("[enetHelper V1.4.1] 全国高校教师网培学习播放助手已启动(多课程智能扫描+开页秒进播放+后台永不暂停)...");
+    console.log("[enetHelper V1.5.0] 全国高校教师网培学习播放助手已启动(未选课解锁+全课视频断点续传+大纲题库全书)...");
 
     // =========================================================================
     // 0. 主页面上下文核心注入：从底层彻底阻断切屏暂停 + 多窗口冲突 + 后台保活
@@ -1034,13 +1034,24 @@
         // 按钮 1：一键导出全专题大纲与题库
         var exportBtn = document.createElement('button');
         exportBtn.type = 'button';
-        exportBtn.innerHTML = '📚 导出全专题题库大纲';
-        exportBtn.style.cssText = 'padding: 8px 14px; background: rgba(255,255,255,0.18); border: 1px solid rgba(255,255,255,0.4); color: #fff; font-weight: 700; font-size: 13px; border-radius: 6px; cursor: pointer; white-space: nowrap; transition: all 0.15s;';
+        exportBtn.innerHTML = '📚 导出全题库大纲(含未选)';
+        exportBtn.title = '导出官方结构化大纲、核心题库与知识点';
+        exportBtn.style.cssText = 'padding: 8px 12px; background: rgba(255,255,255,0.18); border: 1px solid rgba(255,255,255,0.4); color: #fff; font-weight: 700; font-size: 13px; border-radius: 6px; cursor: pointer; white-space: nowrap; transition: all 0.15s;';
         exportBtn.onmouseover = function () { exportBtn.style.background = 'rgba(255,255,255,0.28)'; };
         exportBtn.onmouseout = function () { exportBtn.style.background = 'rgba(255,255,255,0.18)'; };
         exportBtn.onclick = function () { openExportModal(topicId); };
 
-        // 按钮 2：一键开启跨课连播
+        // 按钮 2：批量下载全专题视频
+        var videoBtn = document.createElement('button');
+        videoBtn.type = 'button';
+        videoBtn.innerHTML = '📥 批量下载全课视频(含未选)';
+        videoBtn.title = '批量提取视频直链，提供大文件断点续传脚本与排队下载';
+        videoBtn.style.cssText = 'padding: 8px 12px; background: rgba(255,255,255,0.18); border: 1px solid rgba(255,255,255,0.4); color: #fff; font-weight: 700; font-size: 13px; border-radius: 6px; cursor: pointer; white-space: nowrap; transition: all 0.15s;';
+        videoBtn.onmouseover = function () { videoBtn.style.background = 'rgba(255,255,255,0.28)'; };
+        videoBtn.onmouseout = function () { videoBtn.style.background = 'rgba(255,255,255,0.18)'; };
+        videoBtn.onclick = function () { openVideoDownloadModal(topicId); };
+
+        // 按钮 3：一键开启跨课连播
         var startBtn = document.createElement('button');
         startBtn.type = 'button';
         startBtn.innerText = uncompleted.length > 0 ? '🚀 立即进入播放' : '🔄 重新自动播放全部';
@@ -1054,6 +1065,7 @@
         };
 
         btnGroup.appendChild(exportBtn);
+        btnGroup.appendChild(videoBtn);
         btnGroup.appendChild(startBtn);
 
         banner.appendChild(titleSpan);
@@ -1362,17 +1374,20 @@
                         </button>
                     </div>
 
-                    <!-- 重点新增：全课知识库与题库导出按钮 -->
-                    <div style="margin-bottom: 6px;">
-                        <button id="btn-open-export" type="button" style="display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; padding: 6px; background: linear-gradient(135deg, #10b981, #059669); border: none; border-radius: 6px; color: #fff; font-size: 11px; font-weight: 700; cursor: pointer; box-shadow: 0 2px 6px rgba(16, 185, 129, 0.25);">
-                            📚 导出全课大纲与题库全书
+                    <!-- 核心操作区：全课知识库导出 + 全视频批量下载 (支持未选课程与超大文件断点续传) -->
+                    <div style="display: flex; flex-direction: column; gap: 5px; margin-bottom: 6px;">
+                        <button id="btn-open-export" type="button" style="display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; padding: 6px; background: linear-gradient(135deg, #10b981, #059669); border: none; border-radius: 6px; color: #fff; font-size: 11px; font-weight: 700; cursor: pointer; box-shadow: 0 2px 6px rgba(16, 185, 129, 0.25);" title="一键导出所有课程(含未选课程)的大纲与AI题库全书">
+                            📚 导出全课大纲题库 (含未选)
+                        </button>
+                        <button id="btn-open-video-download" type="button" style="display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; padding: 6px; background: linear-gradient(135deg, #0284c7, #2563eb); border: none; border-radius: 6px; color: #fff; font-size: 11px; font-weight: 700; cursor: pointer; box-shadow: 0 2px 6px rgba(2, 132, 199, 0.25);" title="支持直接下载或导出大文件断点续传离线下载包">
+                            📥 批量下载全部视频 (含未选)
                         </button>
                     </div>
 
                     <!-- 状态指示底栏 -->
                     <div style="display: flex; justify-content: space-between; align-items: center; font-size: 9px; color: #10b981; padding-top: 4px; border-top: 1px solid #f1f5f9;">
                         <span>● 后台永不休眠保活</span>
-                        <span>● 开页直达与题库全书</span>
+                        <span>● 全量视频大纲离线下载</span>
                     </div>
                 </div>
             </div>
@@ -1633,12 +1648,21 @@
             handleCrossCourseNext(topicId, courseId);
         };
 
-        // 绑定一键导出按钮
+        // 绑定一键导出知识库大纲按钮
         var btnOpenExport = document.getElementById('btn-open-export');
         if (btnOpenExport) {
             btnOpenExport.onclick = function () {
                 var topicId = getCurrentTopicId();
                 openExportModal(topicId);
+            };
+        }
+
+        // 绑定全视频批量下载按钮
+        var btnOpenVideo = document.getElementById('btn-open-video-download');
+        if (btnOpenVideo) {
+            btnOpenVideo.onclick = function () {
+                var topicId = getCurrentTopicId();
+                openVideoDownloadModal(topicId);
             };
         }
     }
@@ -1706,6 +1730,10 @@
                         <input type="radio" name="export-scope" value="course" ${!topicId && curCourseId ? 'checked' : ''}>
                         <span>仅导出当前正在观看的单门课程</span>
                     </label>
+                    <label style="display: flex; align-items: center; gap: 6px; font-size: 11px; margin-top: 6px; padding-top: 6px; border-top: 1px dashed #cbd5e1; color: #0284c7; cursor: pointer;">
+                        <input type="checkbox" id="chk-auto-enroll" checked>
+                        <span><strong>自动一键解锁未选修课程</strong> (批量登记选课，确保大纲无遗漏)</span>
+                    </label>
                 </div>
 
                 <!-- 导出内容选择 -->
@@ -1724,9 +1752,9 @@
                             <input type="checkbox" id="chk-keysentences" checked>
                             <span>💡 核心知识金句与关键词</span>
                         </label>
-                        <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
-                            <input type="checkbox" id="chk-transcript">
-                            <span>📝 课堂逐字稿全文 (字幕)</span>
+                        <label style="display: flex; align-items: flex-start; gap: 6px; cursor: pointer; grid-column: span 2;">
+                            <input type="checkbox" id="chk-transcript" style="margin-top: 2px;">
+                            <span>📝 课堂原声逐字稿全文 (字幕) <span style="color: #ea580c; font-size: 11px; font-weight: 600;">(⚠️开启后文本达数十万字，取消可缩减95%体积)</span></span>
                         </label>
                     </div>
                 </div>
@@ -1775,6 +1803,7 @@
         document.getElementById('modal-start-btn').onclick = async function () {
             var scope = document.querySelector('input[name="export-scope"]:checked')?.value || 'topic';
             var format = document.querySelector('input[name="export-format"]:checked')?.value || 'markdown';
+            var autoEnroll = document.getElementById('chk-auto-enroll') ? document.getElementById('chk-auto-enroll').checked : true;
             var includeChapters = document.getElementById('chk-chapters').checked;
             var includeQuestions = document.getElementById('chk-questions').checked;
             var includeKeySentences = document.getElementById('chk-keysentences').checked;
@@ -1795,6 +1824,7 @@
                 await executeKnowledgeExport({
                     scope: scope,
                     format: format,
+                    autoEnroll: autoEnroll,
                     topicId: topicId,
                     currentCourseId: curCourseId,
                     includeChapters: includeChapters,
@@ -1823,7 +1853,176 @@
     }
 
     // =========================================================================
-    // 5.0 网络请求辅助层：自动注入鉴权 Token、Header 与多候选防 404 兜底
+    // 6. 核心方案二：全课视频高清批量下载与断点续传离线包生成器 (含未选课程解锁)
+    // =========================================================================
+    function openVideoDownloadModal(defaultTopicId) {
+        if (document.getElementById('enet-video-download-modal')) return;
+
+        var curCourseId = getCurrentCourseId();
+        var topicId = defaultTopicId || getCurrentTopicId();
+
+        var modal = document.createElement('div');
+        modal.id = 'enet-video-download-modal';
+        modal.style.cssText = 'position: fixed; inset: 0; background: rgba(15, 23, 42, 0.65); backdrop-filter: blur(4px); z-index: 10000000; display: flex; align-items: center; justify-content: center; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #1e293b;';
+
+        modal.innerHTML = `
+            <div style="background: #ffffff; border-radius: 16px; width: min(540px, 94vw); padding: 22px; box-shadow: 0 20px 45px -10px rgba(0,0,0,0.3); border: 1px solid #e2e8f0; position: relative; max-height: 90vh; overflow-y: auto;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid #f1f5f9; padding-bottom: 10px;">
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                        <span style="font-size: 22px;">🎬</span>
+                        <h3 style="margin: 0; font-size: 16px; font-weight: 800; color: #0284c7;">全课程高清视频批量下载管理器</h3>
+                    </div>
+                    <button id="vmodal-close-btn" style="border: none; background: #f1f5f9; width: 28px; height: 28px; border-radius: 50%; font-size: 14px; cursor: pointer; color: #64748b;">✕</button>
+                </div>
+
+                <div style="margin: 0 0 12px; font-size: 12px; color: #64748b; line-height: 1.6; background: #f0fdf4; border: 1px solid #bbf7d0; padding: 10px 12px; border-radius: 8px;">
+                    💡 <strong>超大视频文件保障方案说明</strong>：<br>
+                    全套专题通常包含几十讲高清视频（<strong>总计 10GB~60GB+</strong>）。若直接使用浏览器常规下载，极易引发<strong>浏览器内存溢出崩溃(OOM)</strong>或<strong>频繁网络中断无法续传</strong>。<br>
+                    建议优先使用<strong>【断点续传离线脚本包】</strong>：无需浏览器内存、支持断网断点续传，并自动按课程创建专属文件夹归档！
+                </div>
+
+                <!-- 下载范围选择 -->
+                <div style="margin-bottom: 12px; background: #f8fafc; padding: 10px 12px; border-radius: 8px; border: 1px solid #e2e8f0;">
+                    <div style="font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 6px;">下载范围：</div>
+                    <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; margin-bottom: 4px; cursor: pointer;">
+                        <input type="radio" name="video-scope" value="topic" ${topicId ? 'checked' : 'disabled'}>
+                        <span><strong>本专题全量课程视频</strong> ${topicId ? '(推荐，全套一键下齐)' : '(需在专题页面或加载到专题ID)'}</span>
+                    </label>
+                    <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; margin-bottom: 4px; cursor: pointer;">
+                        <input type="radio" name="video-scope" value="course" ${!topicId && curCourseId ? 'checked' : ''}>
+                        <span>仅下载当前正在观看的单门课程 (全部小节)</span>
+                    </label>
+                    <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer;">
+                        <input type="radio" name="video-scope" value="current-lesson">
+                        <span>仅下载当前小节单个视频 (最快速)</span>
+                    </label>
+
+                    <label style="display: flex; align-items: center; gap: 6px; font-size: 11px; margin-top: 8px; padding-top: 6px; border-top: 1px dashed #cbd5e1; color: #0284c7; cursor: pointer;">
+                        <input type="checkbox" id="chk-video-auto-enroll" checked>
+                        <span><strong>自动一键解锁专题未选课程</strong> (自动登记选修，确保所有未选课程视频均可下载)</span>
+                    </label>
+                </div>
+
+                <!-- 下载方式选择 (应对大文件) -->
+                <div style="margin-bottom: 14px; background: #f8fafc; padding: 10px 12px; border-radius: 8px; border: 1px solid #e2e8f0;">
+                    <div style="font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 6px;">下载执行方式 (应对几十GB大文件)：</div>
+                    <label style="display: flex; align-items: flex-start; gap: 6px; font-size: 12px; margin-bottom: 8px; cursor: pointer;">
+                        <input type="radio" name="video-action-mode" value="script" checked style="margin-top: 3px;">
+                        <div>
+                            <strong style="color: #0284c7;">🚀 导出【Aria2 / Windows 离线断点续传脚本包】(强烈推荐)</strong>
+                            <div style="color: #64748b; font-size: 11px; margin-top: 2px;">
+                                生成一键运行的 <code>.bat</code> 批处理脚本与直链任务清单。自动按课程建立子文件夹分类，支持关机继续下载、多线程满速、0 浏览器内存占用，彻底杜绝浏览器崩溃！
+                            </div>
+                        </div>
+                    </label>
+
+                    <label style="display: flex; align-items: flex-start; gap: 6px; font-size: 12px; margin-bottom: 8px; cursor: pointer;">
+                        <input type="radio" name="video-action-mode" value="copy-urls" style="margin-top: 3px;">
+                        <div>
+                            <strong style="color: #0f766e;">📋 复制【全量 MP4 直链清单】</strong>
+                            <div style="color: #64748b; font-size: 11px; margin-top: 2px;">
+                                解析出所有视频带有阿里 CDN 凭证的直接 MP4 下载链接，可直接批量复制粘贴到 <strong>IDM、迅雷、夸克网盘</strong> 离线下载。
+                            </div>
+                        </div>
+                    </label>
+
+                    <label style="display: flex; align-items: flex-start; gap: 6px; font-size: 12px; cursor: pointer;">
+                        <input type="radio" name="video-action-mode" value="browser-queue" style="margin-top: 3px;">
+                        <div>
+                            <strong style="color: #b45309;">🌐 浏览器受控串行排队下载 (单任务依次下载)</strong>
+                            <div style="color: #64748b; font-size: 11px; margin-top: 2px;">
+                                无需安装任何额外软件。采用严格的单任务间隔排队下载防并发崩溃（适合视频较少或单小节下载）。
+                            </div>
+                        </div>
+                    </label>
+                </div>
+
+                <!-- 进度显示条 -->
+                <div id="vdownload-progress-container" style="display: none; margin-bottom: 14px;">
+                    <div style="display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 4px;">
+                        <span id="vdownload-progress-text" style="color: #0284c7; font-weight: 600;">正在准备解析…</span>
+                        <span id="vdownload-progress-pct" style="color: #64748b; font-weight: 700;">0%</span>
+                    </div>
+                    <div style="height: 6px; background: #e2e8f0; border-radius: 999px; overflow: hidden;">
+                        <div id="vdownload-progress-bar" style="width: 0%; height: 100%; background: linear-gradient(90deg, #0284c7, #10b981); transition: width 0.2s;"></div>
+                    </div>
+                </div>
+
+                <!-- 结果输出容器 (用于复制直链等) -->
+                <div id="vdownload-result-box" style="display: none; margin-bottom: 14px;"></div>
+
+                <!-- 底部操作按钮 -->
+                <div style="display: flex; gap: 10px; justify-content: flex-end;">
+                    <button id="vmodal-cancel-btn" style="padding: 8px 16px; border: 1px solid #cbd5e1; background: #fff; color: #475569; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer;">取消</button>
+                    <button id="vmodal-start-btn" style="padding: 8px 20px; border: none; background: linear-gradient(135deg, #0284c7, #0369a1); color: #fff; border-radius: 8px; font-size: 13px; font-weight: 700; cursor: pointer; box-shadow: 0 4px 12px rgba(2, 132, 199, 0.3);">🚀 开始解析并下载</button>
+                </div>
+            </div>
+        `;
+
+        document.body.appendChild(modal);
+
+        var closeModal = function () {
+            if (modal.parentNode) modal.parentNode.removeChild(modal);
+        };
+
+        document.getElementById('vmodal-close-btn').onclick = closeModal;
+        document.getElementById('vmodal-cancel-btn').onclick = closeModal;
+
+        document.getElementById('vmodal-start-btn').onclick = async function () {
+            var scope = document.querySelector('input[name="video-scope"]:checked')?.value || 'topic';
+            var actionMode = document.querySelector('input[name="video-action-mode"]:checked')?.value || 'script';
+            var autoEnroll = document.getElementById('chk-video-auto-enroll') ? document.getElementById('chk-video-auto-enroll').checked : true;
+
+            var progressContainer = document.getElementById('vdownload-progress-container');
+            var progressText = document.getElementById('vdownload-progress-text');
+            var progressPct = document.getElementById('vdownload-progress-pct');
+            var progressBar = document.getElementById('vdownload-progress-bar');
+            var startBtn = document.getElementById('vmodal-start-btn');
+            var resultBox = document.getElementById('vdownload-result-box');
+
+            progressContainer.style.display = 'block';
+            startBtn.disabled = true;
+            startBtn.style.opacity = '0.6';
+            startBtn.innerText = '正在批量解析中…';
+
+            try {
+                await executeVideoBatchDownload({
+                    scope: scope,
+                    actionMode: actionMode,
+                    autoEnroll: autoEnroll,
+                    topicId: topicId,
+                    currentCourseId: curCourseId,
+                    resultBox: resultBox,
+                    onProgress: function (text, percent) {
+                        progressText.innerText = text;
+                        progressPct.innerText = Math.round(percent) + '%';
+                        progressBar.style.width = Math.min(100, Math.max(0, percent)) + '%';
+                    }
+                });
+
+                progressPct.innerText = '100%';
+                progressBar.style.width = '100%';
+
+                if (actionMode !== 'copy-urls') {
+                    progressText.innerText = '🎉 解析完成！下载任务已顺利触发！';
+                    setTimeout(closeModal, 2500);
+                } else {
+                    progressText.innerText = '🎉 直链解析完成，请在下方点击一键复制！';
+                    startBtn.disabled = false;
+                    startBtn.style.opacity = '1';
+                    startBtn.innerText = '重新解析';
+                }
+            } catch (err) {
+                alert('视频下载解析遇到问题: ' + err.message);
+                startBtn.disabled = false;
+                startBtn.style.opacity = '1';
+                startBtn.innerText = '重新尝试下载';
+            }
+        };
+    }
+
+    // =========================================================================
+    // 6.0 网络请求辅助层：自动注入鉴权 Token、Header 与多候选防 404 兜底
     // =========================================================================
     function getCapturedToken() {
         if (window._enetAuthToken) return window._enetAuthToken;
@@ -1911,12 +2110,89 @@
         throw lastError || new Error('所有候选接口均未返回有效 JSON 数据');
     }
 
+    // 自动为本专题未选修课程批量选课解锁
+    async function autoEnrollCourses(courseIds) {
+        if (!Array.isArray(courseIds) || courseIds.length === 0) return false;
+        var validIds = courseIds.map(String).filter(Boolean);
+        if (validIds.length === 0) return false;
+
+        var candidates = [
+            '/admin-api/future-teacher/user-elective/batch-create',
+            '/app-api/future-teacher/user-elective/batch-create',
+            '/future-teacher/user-elective/batch-create'
+        ];
+
+        var token = getCapturedToken();
+        var headers = {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json, text/plain, */*',
+            'tenant-id': '1'
+        };
+        if (token) headers['Authorization'] = 'Bearer ' + token;
+
+        for (var i = 0; i < candidates.length; i++) {
+            try {
+                var res = await fetch(candidates[i], {
+                    method: 'POST',
+                    headers: headers,
+                    credentials: 'same-origin',
+                    body: JSON.stringify({ courseIds: validIds })
+                });
+                if (res.ok) {
+                    console.log('[enetHelper] 自动批量选课解锁成功，已选入课程数:', validIds.length);
+                    return true;
+                }
+            } catch (_) {}
+        }
+        return false;
+    }
+
+    // 解析阿里云 VOD 视频高清 MP4 直链
+    async function fetchVideoDownloadUrl(mediaId, courseId) {
+        if (!mediaId) return null;
+        var queryParams = 'mediaId=' + encodeURIComponent(mediaId) + (courseId ? '&courseId=' + encodeURIComponent(courseId) : '');
+        var candidates = [
+            '/admin-api/media/admin/getMediaTranscodeInfo?' + queryParams,
+            '/app-api/media/admin/getMediaTranscodeInfo?' + queryParams,
+            '/media/admin/getMediaTranscodeInfo?' + queryParams,
+            '/app-api/media/getMediaTranscodeInfo?' + queryParams,
+            '/course/learning-detail/getTranscodeInfo?' + queryParams
+        ];
+
+        try {
+            var json = await safeFetchJson(candidates);
+            if (!json) return null;
+            var data = json.data || json;
+            if (typeof data === 'string' && data.startsWith('http')) return data;
+            if (data.playUrl && typeof data.playUrl === 'string') return data.playUrl;
+            if (data.url && typeof data.url === 'string') return data.url;
+
+            var playList = data.playInfoList || data.PlayInfoList || data.mediaList || [];
+            if (Array.isArray(playList) && playList.length > 0) {
+                var mp4s = playList.filter(function (p) {
+                    var fmt = (p.format || p.Format || '').toLowerCase();
+                    var url = (p.playURL || p.PlayURL || p.url || '').toLowerCase();
+                    return fmt === 'mp4' || url.includes('.mp4');
+                });
+                var candidatesList = mp4s.length > 0 ? mp4s : playList;
+                var best = candidatesList.find(function (p) {
+                    var def = (p.definition || p.Definition || '').toUpperCase();
+                    return def === 'HD' || def === 'OD' || def === '2K' || def === '4K';
+                }) || candidatesList[candidatesList.length - 1];
+                return best.playURL || best.PlayURL || best.url || null;
+            }
+        } catch (e) {
+            console.warn('[enetHelper] 换取视频直链失败:', mediaId, e);
+        }
+        return null;
+    }
+
     // =========================================================================
-    // 5.1 导出执行核心逻辑
+    // 6.1 导出执行核心逻辑 (支持自动解锁未选课与大纲题库导出)
     // =========================================================================
     async function executeKnowledgeExport(options) {
         var {
-            scope, format, topicId, currentCourseId,
+            scope, format, autoEnroll, topicId, currentCourseId,
             includeChapters, includeQuestions, includeKeySentences, includeTranscript,
             onProgress
         } = options;
@@ -2008,6 +2284,13 @@
 
         if (coursesToFetch.length === 0) {
             throw new Error('未能识别到课程列表，请在专题页面或播放页面重试！');
+        }
+
+        // 自动批量选修解锁未选课程
+        if (autoEnroll && coursesToFetch.length > 0) {
+            onProgress('正在自动办理选修解锁未选课程…', 8);
+            var allEnrollIds = coursesToFetch.map(c => c.id).filter(Boolean);
+            await autoEnrollCourses(allEnrollIds);
         }
 
         var fullResults = [];
@@ -2299,6 +2582,325 @@
             document.body.removeChild(a);
             URL.revokeObjectURL(url);
         }, 1000);
+    }
+
+    // =========================================================================
+    // 6.2 视频批量下载执行核心 (针对几十GB超大视频提供断点续传离线脚本包与排队下载)
+    // =========================================================================
+    function sanitizeFileName(name) {
+        if (!name) return '未命名';
+        return String(name).replace(/[\\/:*?"<>|]/g, '_').replace(/\s+/g, ' ').trim();
+    }
+
+    async function executeVideoBatchDownload(options) {
+        var {
+            scope, actionMode, autoEnroll, topicId, currentCourseId, resultBox, onProgress
+        } = options;
+
+        onProgress('正在加载课程清单…', 5);
+
+        var topicTitle = '高校教师网络培训系列课程';
+        var coursesToFetch = [];
+
+        // 1. 获取目标课程列表
+        if (scope === 'topic' && topicId) {
+            var cachedInfo = getTopicCourses(topicId);
+            if (cachedInfo && Array.isArray(cachedInfo.courses) && cachedInfo.courses.length > 0) {
+                topicTitle = cachedInfo.topicName || topicTitle;
+                coursesToFetch = cachedInfo.courses.map(function (c) {
+                    return {
+                        id: String(c.id || c.courseId),
+                        title: c.title || c.courseName || '课程'
+                    };
+                });
+            }
+
+            if (coursesToFetch.length === 0) {
+                var cleanId = topicId.replace(/^future-teacher-topic-/, '');
+                var candidates = [
+                    '/app-api/home/api/future-teacher/course-table/topic-detail?topicId=' + encodeURIComponent(cleanId),
+                    '/app-api/home/api/future-teacher/course-table/topic-detail?topicId=' + encodeURIComponent(topicId),
+                    '/admin-api/home/api/future-teacher/course-table/topic-detail?topicId=' + encodeURIComponent(cleanId),
+                    '/admin-api/home/api/future-teacher/course-table/topic-detail?topicId=' + encodeURIComponent(topicId)
+                ];
+                try {
+                    var topicJson = await safeFetchJson(candidates);
+                    if (topicJson && topicJson.data) {
+                        topicTitle = topicJson.data.topicName || topicTitle;
+                        if (Array.isArray(topicJson.data.courses)) {
+                            coursesToFetch = topicJson.data.courses.map(function (c) {
+                                return {
+                                    id: String(c.courseId || c.id),
+                                    title: c.courseName || c.title || '课程'
+                                };
+                            });
+                        }
+                    }
+                } catch (e) {
+                    console.warn('[enetHelper] 获取专题详情课程失败:', e);
+                }
+            }
+        }
+
+        // 如果选择单门课或当前小节
+        if (coursesToFetch.length === 0 || scope === 'course' || scope === 'current-lesson') {
+            if (currentCourseId) {
+                coursesToFetch = [{
+                    id: String(currentCourseId),
+                    title: document.querySelector('h1')?.innerText?.trim() || '课程 ' + currentCourseId
+                }];
+            }
+        }
+
+        if (coursesToFetch.length === 0) {
+            throw new Error('未能识别到课程列表，请在专题或播放页面重试！');
+        }
+
+        // 2. 自动选课解锁未选修课程
+        if (autoEnroll && coursesToFetch.length > 0) {
+            onProgress('正在自动办理选修解锁未选课程…', 8);
+            var allEnrollIds = coursesToFetch.map(c => c.id).filter(Boolean);
+            await autoEnrollCourses(allEnrollIds);
+        }
+
+        // 3. 逐课解析课时树与视频直链
+        var courseListWithVideos = [];
+        var totalCourses = coursesToFetch.length;
+        var flatAllVideos = [];
+
+        for (var cIdx = 0; cIdx < coursesToFetch.length; cIdx++) {
+            var curCourse = coursesToFetch[cIdx];
+            var basePct = 10 + (cIdx / totalCourses) * 75;
+            onProgress(`[${cIdx + 1}/${totalCourses}] 正在获取《${curCourse.title}》章节树…`, basePct);
+
+            var treeCandidates = [
+                '/admin-api/course/learning-detail/treeList?courseId=' + encodeURIComponent(curCourse.id) + '&type=1',
+                '/app-api/course/learning-detail/treeList?courseId=' + encodeURIComponent(curCourse.id) + '&type=1',
+                '/course/learning-detail/treeList?courseId=' + encodeURIComponent(curCourse.id) + '&type=1'
+            ];
+
+            var lessons = [];
+            try {
+                var treeJson = await safeFetchJson(treeCandidates);
+                lessons = Array.isArray(treeJson.data) ? treeJson.data : (Array.isArray(treeJson) ? treeJson : []);
+            } catch (err) {
+                console.warn(`[enetHelper] 获取《${curCourse.title}》章节树失败:`, err);
+            }
+
+            // 如果是 current-lesson 模式，过滤只留下当前正在播放的小节
+            if (scope === 'current-lesson') {
+                var curVideoMediaId = document.querySelector('button.border-primary[data-media-id]')?.getAttribute('data-media-id') ||
+                                      document.querySelector('button[data-lesson-index].ring-primary')?.getAttribute('data-media-id');
+                if (curVideoMediaId) {
+                    lessons = lessons.filter(l => (l.videoId || l.mediaId || l.id) === curVideoMediaId);
+                } else if (lessons.length > 0) {
+                    lessons = [lessons[0]];
+                }
+            }
+
+            var courseRecord = {
+                courseId: curCourse.id,
+                title: curCourse.title,
+                cleanTitle: sanitizeFileName(curCourse.title),
+                videos: []
+            };
+
+            for (var lIdx = 0; lIdx < lessons.length; lIdx++) {
+                var l = lessons[lIdx];
+                var mediaId = l.videoId || l.mediaId || l.id;
+                var lessonTitle = l.mediaName || l.chapterName || l.fileName || `第 ${lIdx + 1} 讲`;
+                var cleanLessonTitle = String(lIdx + 1).padStart(2, '0') + '_' + sanitizeFileName(lessonTitle);
+
+                var curPct = basePct + ((lIdx + 1) / (lessons.length || 1)) * (75 / totalCourses);
+                onProgress(`[${cIdx + 1}/${totalCourses}] 解析《${curCourse.title}》第 ${lIdx + 1} 讲直链…`, curPct);
+
+                var playUrl = null;
+                if (mediaId) {
+                    playUrl = await fetchVideoDownloadUrl(mediaId, curCourse.id);
+                }
+
+                if (playUrl) {
+                    var vItem = {
+                        courseId: curCourse.id,
+                        courseTitle: curCourse.title,
+                        cleanCourseTitle: courseRecord.cleanTitle,
+                        lessonTitle: lessonTitle,
+                        cleanFileName: cleanLessonTitle + '.mp4',
+                        mediaId: mediaId,
+                        url: playUrl
+                    };
+                    courseRecord.videos.push(vItem);
+                    flatAllVideos.push(vItem);
+                }
+
+                await new Promise(r => setTimeout(r, 80));
+            }
+
+            if (courseRecord.videos.length > 0) {
+                courseListWithVideos.push(courseRecord);
+            }
+        }
+
+        if (flatAllVideos.length === 0) {
+            throw new Error('未能解析到任何有效视频下载地址，可能该课程视频尚未转码或权限受限！');
+        }
+
+        onProgress(`解析完成！共获取到 ${flatAllVideos.length} 个视频直链，正在生成交付物…`, 92);
+
+        // 4. 根据模式执行交付
+        if (actionMode === 'script') {
+            // 模式一：生成 Windows 断点续传批处理脚本 (.bat) + Aria2 任务文件 + 纯直链清单
+            var pkg = generateBatchDownloadPackage(topicTitle, courseListWithVideos, flatAllVideos);
+
+            // 触发下载 download_all_videos.bat
+            downloadBlob(new Blob([pkg.batContent], { type: 'application/x-bat;charset=utf-8' }), `【一键极速断点续传下载】《${sanitizeFileName(topicTitle)}》.bat`);
+
+            // 同时触发下载 aria2_tasks.txt
+            setTimeout(function () {
+                downloadBlob(new Blob([pkg.aria2Content], { type: 'text/plain;charset=utf-8' }), `aria2_tasks.txt`);
+            }, 600);
+
+            // 同时触发下载 urls_list.txt
+            setTimeout(function () {
+                downloadBlob(new Blob([pkg.urlsListContent], { type: 'text/plain;charset=utf-8' }), `urls_list.txt`);
+            }, 1200);
+
+            if (resultBox) {
+                resultBox.style.display = 'block';
+                resultBox.innerHTML = `
+                    <div style="background: #f0fdf4; border: 1px solid #86efac; padding: 12px; border-radius: 8px; font-size: 12px; line-height: 1.6; color: #166534;">
+                        ✅ <strong>批处理下载脚本已生成并触发下载！</strong><br>
+                        1. 请将下载的 <code>【一键极速断点续传下载】.bat</code> 与 <code>aria2_tasks.txt</code> 移动到您想保存视频的硬盘目录。<br>
+                        2. <strong>双击运行 <code>.bat</code> 脚本</strong>，即可全自动按课程创建文件夹分类、多线程满速下载！<br>
+                        3. 即使电脑断网或关机，重新双击脚本即可继续断点续传，零内存压力！
+                    </div>
+                `;
+            }
+
+        } else if (actionMode === 'copy-urls') {
+            // 模式二：展示直链并提供一键复制与 txt 下载
+            var urlsText = flatAllVideos.map(v => v.url).join('\n');
+            var detailedText = flatAllVideos.map(v => `[${v.courseTitle}] ${v.cleanFileName}\n${v.url}`).join('\n\n');
+
+            if (resultBox) {
+                resultBox.style.display = 'block';
+                resultBox.innerHTML = `
+                    <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                            <span style="font-size: 12px; font-weight: 700; color: #334155;">共 ${flatAllVideos.length} 个视频 MP4 直链：</span>
+                            <div style="display: flex; gap: 6px;">
+                                <button id="btn-copy-pure-urls" style="padding: 4px 10px; font-size: 11px; background: #0284c7; color: #fff; border: none; border-radius: 4px; cursor: pointer;">📋 仅复制直链</button>
+                                <button id="btn-download-txt-urls" style="padding: 4px 10px; font-size: 11px; background: #0f766e; color: #fff; border: none; border-radius: 4px; cursor: pointer;">💾 保存为 txt</button>
+                            </div>
+                        </div>
+                        <textarea readonly style="width: 100%; height: 130px; font-size: 11px; font-family: Consolas, monospace; border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px; box-sizing: border-box; resize: vertical;">${detailedText}</textarea>
+                    </div>
+                `;
+
+                document.getElementById('btn-copy-pure-urls').onclick = function () {
+                    navigator.clipboard.writeText(urlsText).then(() => {
+                        alert(`已成功复制 ${flatAllVideos.length} 条直链到剪贴板！可直接粘贴进 IDM/迅雷/夸克网盘进行批量下载。`);
+                    }).catch(() => {
+                        alert('复制受阻，请直接在上方输入框内全选复制！');
+                    });
+                };
+
+                document.getElementById('btn-download-txt-urls').onclick = function () {
+                    downloadBlob(new Blob([detailedText], { type: 'text/plain;charset=utf-8' }), `《${sanitizeFileName(topicTitle)}》视频直链清单.txt`);
+                };
+            }
+
+        } else if (actionMode === 'browser-queue') {
+            // 模式三：浏览器受控排队下载 (单任务串行队列，防止并发引发崩溃)
+            onProgress(`已开启浏览器串行排队下载 (共 ${flatAllVideos.length} 讲)...`, 95);
+            for (var i = 0; i < flatAllVideos.length; i++) {
+                var v = flatAllVideos[i];
+                onProgress(`正在通过浏览器下载 [${i + 1}/${flatAllVideos.length}]: 《${v.cleanFileName}》…`, 95 + ((i + 1) / flatAllVideos.length) * 5);
+                var anchor = document.createElement('a');
+                anchor.href = v.url;
+                anchor.download = `[${v.cleanCourseTitle}]_${v.cleanFileName}`;
+                anchor.target = '_blank';
+                document.body.appendChild(anchor);
+                anchor.click();
+                setTimeout((function (el) { return function () { if (el.parentNode) el.parentNode.removeChild(el); }; })(anchor), 1000);
+                // 间隔 1.5 秒发起下一个，避免浏览器崩溃与并发截断
+                await new Promise(r => setTimeout(r, 1500));
+            }
+        }
+    }
+
+    // =========================================================================
+    // 6.3 离线断点续传脚本与任务包组装 (Windows Bat + Aria2 + Curl)
+    // =========================================================================
+    function generateBatchDownloadPackage(topicTitle, courseListWithVideos, flatAllVideos) {
+        var cleanTopic = sanitizeFileName(topicTitle);
+
+        // 1. Aria2 任务列表
+        var aria2Lines = [];
+        flatAllVideos.forEach(function (v) {
+            aria2Lines.push(v.url);
+            aria2Lines.push(`  dir=${v.cleanCourseTitle}`);
+            aria2Lines.push(`  out=${v.cleanFileName}`);
+        });
+
+        // 2. 纯直链列表
+        var pureUrls = flatAllVideos.map(v => v.url).join('\r\n');
+
+        // 3. 自包含双核智能 Windows .bat 脚本
+        var batLines = [];
+        batLines.push('@echo off');
+        batLines.push('chcp 65001 >nul');
+        batLines.push(`title 《${cleanTopic}》全部高清视频离线极速下载器`);
+        batLines.push('echo ======================================================================');
+        batLines.push('echo   全国高校网培/AIGC赋能高教 - 视频批量离线断点续传下载器');
+        batLines.push(`echo   专题名称: 《${cleanTopic}》`);
+        batLines.push(`echo   包含课程: 共 ${courseListWithVideos.length} 门课程，${flatAllVideos.length} 个视频`);
+        batLines.push('echo ======================================================================');
+        batLines.push('echo.');
+        batLines.push('echo [说明] 本脚本完全在本地运行，零占用浏览器内存，彻底避免大文件卡顿崩溃！');
+        batLines.push('echo [说明] 脚本支持断网与断点续传，若下载中断，重新双击本脚本即可继续下载！');
+        batLines.push('echo.');
+        batLines.push('echo 正在检测下载环境...');
+        batLines.push('where aria2c >nul 2>nul');
+        batLines.push('if %errorlevel% equ 0 (');
+        batLines.push('    echo [检测成功] 已检测到本机已安装 aria2c，正在启用多线程极速下载引擎...');
+        batLines.push('    if exist "aria2_tasks.txt" (');
+        batLines.push('        aria2c -c -s 8 -x 8 -k 1M -j 3 -i "aria2_tasks.txt"');
+        batLines.push('        goto finish');
+        batLines.push('    )');
+        batLines.push(')');
+        batLines.push('echo [自动切换] 未检测到 aria2c，已自动切换为 Windows 内置 curl 断点续传引擎...');
+        batLines.push('echo.');
+
+        // 逐个课程创建文件夹与调用 curl 下载
+        courseListWithVideos.forEach(function (c) {
+            batLines.push(`echo ----------------------------------------------------------------------`);
+            batLines.push(`echo 正在同步课程: 《${c.cleanTitle}》...`);
+            batLines.push(`if not exist "${c.cleanTitle}" mkdir "${c.cleanTitle}"`);
+            c.videos.forEach(function (v) {
+                var targetPath = `${c.cleanTitle}\\${v.cleanFileName}`;
+                batLines.push(`if exist "${targetPath}" (`);
+                batLines.push(`    echo [已存在跳过] ${targetPath}`);
+                batLines.push(`) else (`);
+                batLines.push(`    echo [正在下载] ${targetPath} ...`);
+                batLines.push(`    curl -C - -L --retry 3 --ssl-no-revoke "${v.url}" -o "${targetPath}"`);
+                batLines.push(`)`);
+            });
+            batLines.push('echo.');
+        });
+
+        batLines.push(':finish');
+        batLines.push('echo.');
+        batLines.push('echo ======================================================================');
+        batLines.push('echo   🎉 恭喜！《' + cleanTopic + '》全部视频已全部下载并整理完毕！');
+        batLines.push('echo ======================================================================');
+        batLines.push('pause');
+
+        return {
+            batContent: batLines.join('\r\n'),
+            aria2Content: aria2Lines.join('\r\n'),
+            urlsListContent: pureUrls
+        };
     }
 
 })();
