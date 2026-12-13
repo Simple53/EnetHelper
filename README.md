@@ -1,268 +1,173 @@
-# enetHelper - 全国高校教师网培 / AIGC 赋能高教学习播放助手
+# EnetHelper - 全国高校教师网培 / AIGC 赋能高教学习助手
 
-[![Platform](https://img.shields.io/badge/Platform-Tampermonkey%20%7C%20Violentmonkey-green.svg)]()
-[![Status](https://img.shields.io/badge/Status-Active-brightgreen.svg)]()
-[![Version](https://img.shields.io/badge/Version-V1.5.0-blue.svg)]()
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
+<div align="center">
 
-> 专为 **全国高校教师网络培训中心平台（aigc.enetedu.com）** 打造的全自动学习播放与课程知识库增强脚本。  
-> 突破后台切屏休眠、支持课程中心多课程智能扫描未完自动进入、打开网页/登录页秒进播放、全自动跨课连播、一键解锁全部未选修课程、一键批量下载全课高清视频（**Aria2/Windows断点续传离线脚本包彻底解决几十GB大文件卡死与目录分类**）、一键提取官方 AI 沉淀的**全部课程结构化大纲、核心问答题库(Q&A)、重点金句与逐字稿**！
+[![Version](https://img.shields.io/badge/Version-V1.5.0-blue.svg)](https://github.com/Simple53/EnetHelper)
+[![Platform](https://img.shields.io/badge/Platform-Tampermonkey%20%7C%20Violentmonkey-green.svg)](https://www.tampermonkey.net/)
+[![Target](https://img.shields.io/badge/Target-aigc.enetedu.com-orange.svg)](https://aigc.enetedu.com/)
+[![License](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 
----
+**专为全国高校教师网络培训中心平台（`aigc.enetedu.com`）打造的高效学习辅助用户脚本（Userscript）。**  
+支持打开网页秒进播放页、课程中心智能扫描、彻底解决后台切屏休眠、小节与跨课全自动连播、一键解锁未选修课程、批量下载全课高清视频，以及一键导出官方 AI 知识库大纲与题库全书。
 
-## 🌟 V1.5.0 重磅升级：未选课程批量解锁 + 全课高清视频批量下载（应对几十GB超大文件断点续传方案）
+[**⚡ 点击一键订阅安装脚本**](https://raw.githubusercontent.com/Simple53/EnetHelper/main/enet_study_assistant.user.js) · [**📖 使用说明**](#-使用指南) · [**🛠️ 功能特性**](#-核心功能) · [**🐛 问题反馈**](https://github.com/Simple53/EnetHelper/issues)
 
-针对用户关于“**素养测评模块是否包含所有内容**”、“**如何把没选的课也全部下载**”以及“**视频文件太大（几十GB~上百GB）如何优雅下载防浏览器崩溃**”的核心诉求，V1.5.0 推出全套解决方案：
-
-### 1. 业务真相与数据边界澄清：素养测评模块 vs 真实课程资产
-- 经过对平台前端 `chunk_apis.js` 126 个接口的逆向深挖证实：**素养测评模块中并不包含任何课程视频和大纲！**
-  - **素养测评模块实际数据**：教师素养测评量表问卷（`/questionnaire/...`）、试卷考题（`/media/paper-question/...`）、答卷与成绩汇总（`/media/user-paper-summary/...`）以及 AI 生成的教师成长诊断报告（`/teacher-growth-ai-advice/...`）。
-  - **真正的课程视频与大纲**：
-    - 课程章节树与小节划分在课程详情接口：`/course/learning-detail/treeList`
-    - 高清 MP4 原始视频流由阿里云 VOD 阿里点播服务提供：`/media/admin/getMediaTranscodeInfo` 换取专属 CDN 播放与下载签名直链。
-    - 结构化大纲与问答题库存放在 AI 大脑接口：`/media/meet/get`。
-
-### 2. 未选修课程一键自动批量解锁
-- 平台默认只允许学习已加入选课列表的课程。用户未选的课程在后台未关联。
-- V1.5.0 接入了平台的批量选课底层接口（`POST /future-teacher/user-elective/batch-create`，参数 `{ courseIds: [...] }`）：
-  - 导出大纲题库或下载视频时，勾选 **「自动一键解锁未选修课程」**（默认开启）；
-  - 助手自动扫描当前专题下的**全量课程列表（包含未选课）**，并自动发起静默批量选课；
-  - 瞬间解锁所有未选课程的课时树、AI 知识库以及高清视频下载权限，实现“全专题零遗漏”！
-
-### 3. 超大视频文件（几十GB~上百GB）的工程级解决方案
-一个全套专题通常包含十几门课程、几十至上百个课时视频，总大小高达 **20GB ~ 60GB+**。如果直接使用浏览器常规下载，会导致浏览器内存耗尽闪退（OOM）、并发截断和断网后无法断点续传。为此，助手设计了 3 种交付模式：
-
-#### 🚀 模式一：极速离线断点续传脚本包（强烈推荐 · 应对几十GB超大文件）
-- **零浏览器内存占用**：浏览器只负责生成并下载一个几十KB的自动化脚本包，瞬间完成，绝不卡死页面；
-- **自包含双核 Windows 批处理脚本（`.bat`）**：
-  - 自动检测并优先调用本机多线程下载器 `aria2c`（8线程满速、断点续传、静默下载）；
-  - 若未安装 aria2，**自动无缝回退使用 Windows 10/11 内置的 `curl` 引擎**，同样完美支持 `-C -` 断点续传，**无须安装任何第三方软件即可直接双击运行**！
-- **自动按课程层级分文件夹**：脚本全自动为每门课程建立独立文件夹（如 `第1门_数字化教学/01_第一讲.mp4`），井井有条，告别混乱；
-- **断网关机无所畏惧**：中途暂停或重启电脑，再次双击脚本即可自动跳过已下载小节，继续断点续传！
-
-#### 📋 模式二：复制全量 MP4 视频直链清单
-- 一键解析并生成全部视频的高清 MP4 直链；
-- 弹窗内置文本框与一键复制按钮，同时支持一键下载 `urls_list.txt`；
-- 可直接全量导入到 **IDM、迅雷、百度网盘、夸克网盘** 进行挂机离线批量下载。
-
-#### 🌐 模式三：浏览器受控串行排队下载
-- 采用严格的单任务间隔排队机制（每触发一个下载任务后间隔 1.5 秒再触发下一个）；
-- 避免浏览器并发弹窗崩溃，适合只下载 2~3 节少量课程的用户。
-
-### 4. 知识库大纲文本超大问题优化
-- 全文逐字稿单专题可达数十万字（几十MB纯文本）。在「导出大纲与题库全书」弹窗中：
-  - 将【课堂原声逐字稿全文 (字幕)】设为可选（默认不勾选，并标有醒目体积提示）；
-  - 取消勾选逐字稿可使文档体积**缩减 95%**，仅保留核心大纲要点与题库考点，精简高效！
+</div>
 
 ---
 
-## 🌟 V1.4.1 重磅升级：课程中心（/courses/）多课程智能扫描与自动选课继续学
+## 📦 安装方式（Tampermonkey 链接订阅）
 
-针对用户在 `https://aigc.enetedu.com/courses/` 页面拥有多门课程，需要自动扫描并进入未完成课程的需求，新增：
+本项目支持 **Tampermonkey / Violentmonkey** 链接订阅安装，安装后可**自动检测并同步 GitHub 最新版本更新**。
 
-### 1. 课程中心多课程自适应深度扫描引擎
-- **全要素卡片解析**：智能检索页面上所有专题与课程卡片，自动提取课程标题、跳转链接、进度百分比及学习状态；
-- **状态精准识别与优先级排序**：
-  - **最高优先级**：正在学习中 / 进行中的未完课程；
-  - **次高优先级**：未开始 / 进度为 0% 的待学课程；
-  - **自动过滤**：排除全部已完成（进度 100% / 状态显示已结业/已完成）的课程，杜绝重复学已满课程。
-- **倒计时自动跳转与自由管控**：
-  - 页面顶部自动注入蓝色控制看板，清晰呈现已扫描到的课程总数、待学门数、已完成门数以及当前锁定的目标未完课程；
-  - 倒计时 2 秒自动跳转进入目标课程继续学习；
-  - 同时提供「**⏸ 暂停自动跳转**」按钮，允许用户随时暂停自动跳、在列表页面自由浏览选课。
+### 第 1 步：安装脚本管理器
 
----
+在浏览器中安装任意一款主流用户脚本管理器（推荐 Chrome / Edge / Firefox）：
+- **Tampermonkey（油猴）**：[Chrome / Edge 商店或官网下载](https://www.tampermonkey.net/)
+- **Violentmonkey（暴力猴）**：[官网下载](https://violentmonkey.github.io/)
 
-## 🌟 V1.4.0 特性：彻底攻克后台播放被暂停 + 打开网页/登录页直达播放页
+> ⚠️ **浏览器权限提示**：使用 Chrome / Edge 扩展时，请确认已在浏览器的「扩展程序管理」中开启 **「开发人员模式」**（部分 Chromium 内核版本需开启后才允许运行用户脚本）。
 
-针对“视频依然会暂停播放”、“需要打开网页直接跳转到播放页开始播放（从登录页面/课程列表页直达）”的诉求，V1.4.0 进行了深度根治与导航升级：
+### 第 2 步：通过订阅链接一键安装
 
-### 1. 彻底根除后台暂停：双阶破局与系统级无休眠保活
-- **原生极微音量防 Chromium 休眠（破除无声视频挂起机制）**：
-  Chromium 内核在检测到不可见且无音频输出（`muted=true`）的视频时，会在底层挂起视频帧解码（`OnBecameOccluded` 挂起解码管线）甚至直接暂停。V1.4.0 将静音实现升级为**原生极微音量（volume=0.0001 且 muted=false）**。物理扬声器绝对听不到任何声响，但浏览器内核判定其为活跃可闻媒体，享受最高级别的后台多媒体播放特权，绝不休眠挂起！
-- **双阶激活自愈破局引擎（破除 Chrome Autoplay Policy 自动播放策略）**：
-  若在后台或未点击页面时调用直接播放被浏览器策略拒绝，助手自动瞬间降级为极速静音激活启动媒体管道，并在 0.3 秒内平滑切回微音量保活，100% 破局成功。同时加入 1.2 秒 pending 超时重置，彻底杜绝 Promise 挂起导致的死锁。
-- **MediaSession 系统级媒体会话接管**：
-  接入 `navigator.mediaSession`，强行锁定播放状态为 `playing`，阻断操作系统和 Chromium 因切屏、锁屏或失焦下发的 `pause` 指令。
-- **Aliplayer 内部 pause 事件回弹唤醒**：
-  不仅代理播放器外部 pause 方法，更直接监听 Aliplayer 内部事件总线派发的 `pause` 事件，在 50ms 内自动重新唤醒 `play()`。
-- **常见防作弊/继续学习弹窗自动点击消除**：
-  Worker tick 自动扫描“确定”、“继续学习”、“继续播放”、“我知道了”等模态框按钮并自动模拟点击，消除弹窗引起的被动暂停。
+#### 方式 A：点击直接安装（推荐）
+已安装 Tampermonkey 后，直接点击下方链接，浏览器会自动拦截 `.user.js` 后缀并弹出安装确认页，点击 **「安装」** 即可：
 
-### 2. 打开网页/登录页面/课程中心全自动直达播放页（Auto-Navigator）
-- **登录页面（`/login`）直达**：
-  用户登录成功或检测到有效身份后，助手立即自动检索上次播放课程，**0 秒延迟直接跳转进入播放页开播**！
-- **课程中心/列表页（`/courses/`）直达**：
-  用户访问 `https://aigc.enetedu.com/courses/` 或平台首页时，助手自动读取历史播放记录直接 replace 跳转，直达播放页，无需手动点选！
-- **专题详情页（`/courses/detail`）秒跳**：
-  进入专题详情页自动扫描第一门未完成课程，并在 0.8 秒内全自动跳转进入播放页，真正实现“打开网站就自动播放”！
-- **HUD 开关控制**：控制面板新增「**开页直达: 开/关**」快捷切换按钮，默认全开。
+- **GitHub 官方 Raw 订阅链接**：  
+  👉 https://raw.githubusercontent.com/Simple53/EnetHelper/main/enet_study_assistant.user.js
+
+#### 方式 B：在 Tampermonkey 中手动导入订阅 URL
+若点击链接未自动跳转安装页面，可手动导入：
+1. 点击浏览器右上角 **Tampermonkey 图标** → **「管理面板」**。
+2. 切换到顶部 **「实用工具」** 选项卡。
+3. 在 **「从 URL 安装」** 输入框中粘贴以下订阅地址并点击 **「安装」**：
+   ```text
+   https://raw.githubusercontent.com/Simple53/EnetHelper/main/enet_study_assistant.user.js
+   ```
+4. 脚本内置 `@updateURL` 与 `@downloadURL`，后续只需在管理面板点击「检查用户脚本更新」即可自动升级。
+
+> 💡 **国内网络加速备选**：如果无法直接访问 `raw.githubusercontent.com`，可使用国内镜像加速前缀替换上述 URL（如 `https://gh-proxy.com/https://raw.githubusercontent.com/Simple53/EnetHelper/main/enet_study_assistant.user.js`），或直接下载仓库中的 [`enet_study_assistant.user.js`](./enet_study_assistant.user.js) 拖入管理面板安装。
 
 ---
 
-## 🌟 V1.3.0 特性：彻底攻克切标签页停播与缓冲卡死救活
+## ✨ 核心功能
 
-针对“切换标签页后播放助手失效暂停”、“视频流加载缓冲失败卡死”的问题，V1.3.0 进行了底层时钟重构与异常自动恢复：
+### 1. 智能导航与多课程扫描
+- **开页秒进播放**：访问登录页（登录成功后）、课程中心首页（`/courses/`）或专题详情页时，自动检索历史进度或未完成课程，直接跳转至播放页开播。
+- **课程中心深度扫描**：在 `/courses/` 页面自动扫描全部课程卡片进度，优先锁定“进行中”和“未开始”的课程，排除已完成课程，并在顶部注入控制看板（支持随时暂停自动跳转）。
 
-### 1. 彻底解决切标签页/后台停播的深层根因
-- **解除 Web Audio 解码时钟死锁**：早期通过 `AudioContext.createMediaElementSource(video)` 实现静音，但 Chrome 内核在后台标签页静音时会挂起 Web Audio 的 destination pump，反向锁死 `<video>` 的解码时钟（表现为 currentTime 冻结、看似切屏就停）。V1.3.0 回归原生静音时钟，保留独立微音频振荡器保活系统音频通道，解码时钟永不锁死。
-- **全域 EventTarget 切屏事件阻断**：不再仅局限于 `window`/`document`，而是面向所有 DOM 容器（包括 React 根节点、Aliplayer 外层容器）彻底拦截 `blur`、`visibilitychange`、`pagehide` 等事件的注册与冒泡，让播放器无法感知任何切屏动作。
-- **Aliplayer 外部 pause 拦截**：底层代理 Aliplayer 播放器实例的 `pause()` 方法，阻断播放器底层和失焦回调主动暂停。
-- **主业务时钟双保险**：由无降频限制的 Web Worker 每 500ms 持续驱动 `runBackgroundWatchdogTick` 与 `studyLoopTick`，即使 Chrome 将标签页定时器降频至数分钟/次，助手依然精准执行完播判定与连播切换。
+### 2. 彻底攻克后台切屏暂停与休眠
+- **全域失焦事件拦截**：在 `document-start` 阶段代理 `EventTarget.prototype.addEventListener`，丢弃 `visibilitychange`、`blur`、`pagehide`、`freeze` 等切屏监听；伪装 `document.hidden = false` 与 `visibilityState = 'visible'`。
+- **原生极微音量防 Chromium 挂起**：将静音升级为原生微音量（`volume = 0.0001, muted = false`），配合 Web Audio 极微音频保活，让浏览器内核判定为活跃可闻媒体，彻底免除后台标签页挂起与解码冻结。
+- **双阶自动播放破局 & MediaSession 接管**：自动绕过 Chrome Autoplay Policy 限制；接入 `navigator.mediaSession` 锁定播放状态为 `playing`；拦截 Aliplayer 内部 `pause` 事件并在 50ms 内自动唤醒。
+- **Web Worker 高频时钟 & 异常自愈**：使用独立线程 Web Worker 驱动 400ms~500ms 守护循环，不受后台定时器降频影响；自动点击消除防作弊/继续学习确认弹窗；缓冲卡死超过 12s 自动微快进踢活，超过 28s 自动暂存进度刷新恢复；支持自定义定时平滑刷新（10~45 分钟）。
 
-### 2. 新增定时平滑刷新（断点秒级还原）
-- 针对长时间挂机导致内存泄漏、阿里云 CDN Token 过期等问题，HUD 面板新增「**定时刷新防卡**」下拉设置（可选：关闭 / 10分钟 / 20分钟推荐 / 30分钟 / 45分钟）。
-- 刷新前自动通过 `sessionStorage` 暂存当前播放秒数与课程状态，刷新后自动恢复播放位置，无缝继续播放。
+### 3. 全自动连播与悬浮控制面板（HUD）
+- **解锁拖动限制**：接管 `window.Aliplayer` 构造函数，解锁 `watchEndTime` 拖拽限制。
+- **小节与跨课自动连播**：当前小节播完自动切下一讲；整门课程学完后，自动检索当前专题内下一门未完成课程并无缝跨课跳转。
+- **可拖拽悬浮面板**：支持展开/折叠与位置记忆，集成倍速调节（`0.5x ~ 4.0x`）、画中画浮窗、开页直达开关、定时刷新、手动切集/切课、大纲导出与视频批量下载入口。
 
-### 3. 视频缓冲超时与加载错误自动救活
-- 实时追踪播放进度：当视频非暂停但时间轴超过 12 秒无推进时，自动执行“微快进 0.1s”踢活视频解码；
-- 若卡死超过 28 秒（CDN 挂死或丢包）或触发视频原生 `error` 事件，助手自动暂存进度并重载页面救活。
+### 4. 未选课程一键解锁 + 全课高清视频批量下载
+- **自动批量解锁未选课程**：接入平台选课接口，导出或下载前可自动静默选修本专题下所有未选课程，确保全部课时树与资源均可获取。
+- **三种交付模式（专为几十 GB 超大视频设计）**：
+  1. **🚀 导出离线断点续传脚本包（强烈推荐）**：生成 `【一键极速断点续传下载】.bat` + `aria2_tasks.txt` + `urls_list.txt`。脚本自动按课程建立子文件夹，优先调用 `aria2c` 多线程满速下载，若未安装则自动无缝回退使用 Windows 内置 `curl -C -` 断点续传。零浏览器内存占用，彻底杜绝几十 GB 大文件下载导致的浏览器内存崩溃（OOM）。
+  2. **📋 复制全量 MP4 直链清单**：一键提取所有视频带 CDN 凭证的 MP4 直链，支持一键复制或保存 `.txt`，可直接导入 IDM、迅雷、网盘离线下载。
+  3. **🌐 浏览器受控串行排队下载**：单任务间隔 1.5 秒依次触发下载，避免并发崩溃（适合单小节或少量视频）。
 
----
-
-## 🌟 V1.2 特性：一键导出全课程官方大纲与题库全书
-
-经过对平台接口的深度逆向，平台在每个视频背后早已内置了高精度的 AI 知识资产（无需自己手动转录视频）：
-1. **📌 章节大纲与要点速览（AutoChapters）**：包含视频各阶段核心提要与时间戳（如 `[04:20]`）。
-2. **❓ 核心问答题库（QuestionsAnsweringSummary）**：官方精选的标准问答对（`Q&A`），直击考试核心考点。
-3. **💡 核心知识金句与关键词（KeySentences & Keywords）**：教学重点概念与核心术语。
-4. **📝 课堂原声逐字稿（Transcription）**：每句话的文字转录原稿。
-
-### 导出功能亮点：
-- **两处极简触发入口**：
-  - 在专题目录页（`/courses/detail`）顶部横幅直接提供 **「📚 导出全专题题库大纲」**；
-  - 在播放页的悬浮面板（HUD）直接提供 **「📚 导出全课大纲与题库全书」**。
-- **自定义范围与格式**：
-  - 可选“本专题全部课程”或“仅当前课程”；
-  - 自由勾选是否包含大纲、题库、金句、逐字稿；
-  - 支持直接导出为格式优雅、带有全书目录导航（TOC）的 **Markdown 文档 (`.md`)** 或标准 **JSON 数据 (`.json`)**！
-- **可视化抓取进度**：弹窗内实时显示每门课、每个小节的抓取进度条，完成后自动触发浏览器文件下载。
+### 5. 官方 AI 知识库大纲与题库全书导出
+- 直接聚合平台官方 AI 知识库（`/media/meet/get`），无需手动转录即可一键导出：
+  - 📌 **结构化章节大纲**（带时间戳与要点提要）
+  - ❓ **核心问答题库（Q&A）**
+  - 💡 **核心知识金句与关键词**
+  - 📝 **课堂原声逐字稿全文**（默认不勾选，取消勾选可缩减约 95% 文档体积）
+- 支持导出为带目录导航的 **Markdown（`.md`）** 或结构化 **JSON（`.json`）** 文件。
 
 ---
 
-## 🌟 V1.1 核心突破与后台持久播放机制解析
+## 📖 使用指南
 
-### 1. 为什么之前切换到其他应用后台会停播？（技术根因与破解）
-- **Chromium 原生底层视频遮挡挂起机制 (`WebMediaPlayerImpl::OnBecameOccluded`)**：
-  在 Chromium（Chrome / Edge）内核中，当用户切换到其他应用（如微信、Word、VSCode 等），浏览器窗口失去焦点或被其他全屏/最大化窗口遮挡（Occluded）。  
-  如果此时视频设置了 `video.muted = true`（或音量为 0），Chromium 会判定该视频既看不见又听不见，**内核层面直接暂停视频帧解码并挂起播放管线**！
-- **V1.1 独创【Web Audio 软静音】破局**：
-  - 脚本彻底抛弃会导致浏览器判定为静音的 `video.muted = true`，**保持视频原生为 `unmuted`（播放状态）**。
-  - 使用 Web Audio API 的 `AudioContext` 将视频音频图层接入 `GainNode`，在音频输出前将增益衰减为 `0.0`。
-  - **成果**：在浏览器与系统内核看来，当前标签页拥有活跃的媒体音频输出（标签页带 🔊 标识），享有最高级别的后台多媒体播放优先级，**Chromium 彻底豁免后台休眠与视频挂起**；同时物理扬声器 100% 完全静音！
-
-### 2. 独立 Web Worker 后台时钟守护（彻底免疫浏览器定时器降频）
-- 现代浏览器对后台非活动窗口的 `setInterval` 与 `setTimeout` 存在深度降频惩罚（降频至 1 秒甚至 1 分钟/次），导致后台监控失效。
-- 助手使用独立线程的 **Web Worker 产生不受控高频时钟**（每 400ms 一次 tick）。由于 Worker 运行在独立系统线程，绝不会受浏览器后台节流影响，确保小节播完判定、卡顿踢活与连播跳转瞬间响应。
-
-### 3. 系统级屏幕常亮锁（Screen WakeLock API）
-- 内置 `navigator.wakeLock` 机制，在播放期间持续申请屏幕常亮唤醒锁，防止电脑因长时间在后台运行而进入系统休眠或锁屏。
-
-### 4. 📺 一键画中画小窗支持（系统级浮窗置顶）
-- 控制面板新增 **「📺 画中画」** 按钮，支持一键将视频拉出为桌面置顶小窗，即使在全屏游戏、编程或码字时，也享有操作系统最高级别的图形渲染优先级。
-
-### 5. 跨课程全自动连播（Cross-Course Auto-Play）
-- 针对用户指定的专题页面（如 `https://aigc.enetedu.com/courses/detail/?id=future-teacher-topic-180201`）：
-  - 自动捕获该专题下的全量课程目录（课程 ID、课程名称、学时、是否已完成）。
-  - 在当前课程的全部小节学完后，**自动检索并跨课跳转至本专题下的下一门未完成课程**，开启无缝全自动轮播！
-  - 专题全部课程修满后，自动弹窗庆祝并返回专题目录页面。
-- 在专题目录页面注入 **「🚀 一键开启跨课连播」** 快捷按钮，一键启动全专题挂机。
-
-### 6. Aliplayer 原型接管与拖动限制解锁
-- 平台播放器基于阿里云 Aliplayer 打造，默认配置了 `watchEndTime: j.current + 2` 严格锁定快进与拖动时间点。
-- 助手直接劫持接管 `window.Aliplayer` 构造函数，自动重设 `watchEndTime = 999999`，解锁拖拽与自由调整限制，并提供全局实例控制接口。
-
-### 7. 优雅可拖拽悬浮控制面板（HUD）
-- **紧凑轻盈**：提供展开/折叠双视图。折叠为极简的极光蓝圆形徽标，展开为多功能控制面板。
-- **全自由拖拽**：鼠标/触摸任意拖拽，位置通过 `localStorage` 自动记忆跨页面继承。
-- **功能完备**：
-  - 显示当前专题/课程标题、小节序号与实时播放百分比。
-  - 播放/暂停一键切换（与防切屏互不冲突）。
-  - 倍速调节（支持 `1.0x`、`1.25x`、`1.5x`、`2.0x` 快捷键及自由小数输入）。
-  - 小节连播开关、跨课连播开关、软静音开关、画中画切换。
-  - 下一小节 / 下一课程手动快捷跳转。
-  - 状态指示：“● 软静音防挂起激活”、“● Worker时钟守护中”。
+1. 安装脚本并确保处于 **「已启用」** 状态。
+2. 登录并打开平台首页 `https://aigc.enetedu.com/courses/` 或具体专题页面（如 `https://aigc.enetedu.com/courses/detail/?id=future-teacher-topic-180201`）。
+3. **自动挂机学习**：
+   - 脚本会自动扫描未完成课程并跳转进入播放页；
+   - 右下角/侧边将出现悬浮控制面板（HUD），可随时调整倍速、静音、定时刷新或暂停自动跳转；
+   - 切到其他应用或最小化窗口，视频会在后台持续播放并自动跨课连播。
+4. **导出大纲与下载视频**：
+   - 在 **专题详情页顶部横幅** 或 **播放页 HUD 面板** 中，点击 **「📚 导出全课大纲题库」** 或 **「📥 批量下载全部视频」**；
+   - 推荐默认保持勾选 **「自动一键解锁未选修课程」**，即可一次打包全部课程资源。
 
 ---
 
-## 🛠️ 安装与使用方法
+## ⚙️ 面板配置项说明
 
-### 第 1 步：安装用户脚本管理器
-推荐使用 Chrome、Edge 或 Firefox 浏览器，并安装主流脚本扩展：
-- [Tampermonkey (油猴官方插件)](https://www.tampermonkey.net/)
-- 或 [Violentmonkey (暴力猴)](https://violentmonkey.github.io/)
+所有设置均自动持久化至浏览器 `localStorage`，跨页面跳转及刷新后自动生效：
 
-### 第 2 步：安装脚本
-1. 打开 Tampermonkey 管理面板，点击 **「添加新脚本」**。
-2. 将本项目根目录下的 [`enet_study_assistant.user.js`](file:///g:/onedrive/smallprjs/Dev_enetedu/enet_study_assistant.user.js) 内容全部复制并粘贴保存。
-3. 确保脚本处于 **「已启用」** 状态。
-
-### 第 3 步：开始学习
-1. 访问专题培训页面：  
-   `https://aigc.enetedu.com/courses/detail/?id=future-teacher-topic-180201`
-2. 点击页面顶部新出现的 **「🚀 一键开启跨课连播」** 按钮，或者直接点击任意课程进入播放页。
-3. 进入播放页后，悬浮控制面板将自动加载并开启接管。你可以将浏览器最小化或切换到其他工作窗口，助手将在后台持续自动播放并逐课推进！
-
----
-
-## 📋 功能配置项说明
-
-面板中所有配置均会自动持久化到浏览器本地存储中，页面刷新或跳转均自动延续：
-
-| 配置项 | 默认值 | 作用说明 |
+| 配置项 | 默认值 | 说明 |
 | :--- | :---: | :--- |
-| **接管开关** | `开启` | 总控开关，暂停后将恢复平台原生播放行为 |
-| **小节连播** | `开启` | 当前小节播完后自动切换至本课下一集 |
-| **跨课连播** | `开启` | 本课全部小节播完后，自动检索并进入专题内下一门未完成课程 |
-| **静音播放** | `开启` | 自动静音播放，适合在办公室、会议室或后台挂机时使用 |
-| **播放倍速** | `1.0x` | 支持 0.5x ~ 4.0x，平台原生长线建议使用 1.0x~1.5x 保证平台学时上报完全合规 |
+| **接管开关** | `开启` | 总控开关，关闭后恢复平台原生播放与暂停行为 |
+| **开页直达** | `开启` | 打开网站/登录页/课程中心时自动跳转至未完成课程播放页 |
+| **小节连播** | `开启` | 当前小节播完后自动切换至本课下一讲 |
+| **跨课连播** | `开启` | 本课全部小节播完后自动进入专题内下一门未完成课程 |
+| **静音播放** | `开启` | 开启极微音量保活静音，物理无声且不被内核挂起 |
+| **定时刷新** | `20分钟` | 定期平滑刷新页面并从断点秒级恢复，防止长时挂机内存泄漏或 Token 过期 |
+| **播放倍速** | `1.0x` | 支持 `0.5x ~ 4.0x`（建议使用 `1.0x ~ 1.5x` 以符合平台学时校验） |
 
 ---
 
-## 🔬 技术原理与接口架构
+## 🏗️ 技术架构
 
 ```mermaid
 flowchart TD
-    subgraph Browser["底层注入 (document-start)"]
+    subgraph Kernel["底层注入 (document-start)"]
         EventInterception["EventTarget 事件拦截<br/>(拔除 visibilitychange / blur / pagehide)"]
         PropOverride["Document 属性伪装<br/>(hidden=false, visibilityState=visible)"]
-        AudioKeepAlive["Web Audio 极微音频振荡器<br/>(阻止 Chromium 标签休眠与降频)"]
+        AudioKeepAlive["极微音量 + AudioContext 保活<br/>(阻止 Chromium 标签休眠与降频)"]
         BCIsolation["BroadcastChannel 隔离<br/>(防多标签互斥暂停)"]
-        AliplayerHook["Aliplayer 构造拦截<br/>(解锁 watchEndTime=999999 拖动限制)"]
+        AliplayerHook["Aliplayer 构造拦截<br/>(解锁 watchEndTime 限制 & pause 回弹)"]
     end
 
-    subgraph WatchPage["播放页面 (/courses/watch)"]
+    subgraph WatchPage["播放守护与连播引擎 (/courses/watch)"]
         VideoElement["<video> 媒体元素"]
-        LessonTree["课时列表 (button[data-lesson-index])"]
-        HeartbeatDaemon["守护轮询检测 (每500ms)"]
-        AutoNextEngine["小节自动切换引擎 (缓冲 1.5s 上报)"]
+        WorkerClock["Web Worker 独立高频时钟 (400ms)"]
+        LessonTree["课时列表 & 自动切集引擎"]
+        CrossCourse["跨课连播探测器"]
     end
 
-    subgraph CrossCourse["跨课连播引擎"]
-        TopicCache["本地专题课程队列缓存 (localStorage)"]
-        NextCourseResolver["未完成课程探测器"]
-        AutoNavigator["自动路由跳转 (/courses/watch?courseId=...&topicId=...)"]
+    subgraph DataEngine["课程资产与批量交付引擎"]
+        AutoEnroll["未选课程批量解锁<br/>(user-elective/batch-create)"]
+        KnowledgeExport["AI 知识库聚合导出<br/>(Markdown / JSON)"]
+        VideoBatch["VOD 视频直链解析<br/>(Bat+Aria2/Curl 断点续传脚本包)"]
     end
 
-    EventInterception --> VideoElement
-    PropOverride --> VideoElement
-    AudioKeepAlive --> VideoElement
-    BCIsolation --> VideoElement
-    AliplayerHook --> VideoElement
-
-    HeartbeatDaemon --> VideoElement
-    VideoElement -->|播放结束| AutoNextEngine
-    AutoNextEngine -->|还有下一节| LessonTree
-    AutoNextEngine -->|当前课全满| CrossCourse
-    CrossCourse --> TopicCache
-    TopicCache --> NextCourseResolver
-    NextCourseResolver --> AutoNavigator
+    Kernel --> VideoElement
+    WorkerClock --> VideoElement
+    VideoElement -->|播放结束| LessonTree
+    LessonTree -->|本课全满| CrossCourse
+    AutoEnroll --> KnowledgeExport
+    AutoEnroll --> VideoBatch
 ```
+
+---
+
+## 📝 更新日志
+
+- **V1.5.0**：新增未选修课程一键批量解锁；新增全课高清视频批量下载管理器（支持 Aria2/Windows `.bat` 离线断点续传脚本包、MP4 直链清单、浏览器串行排队）；优化大纲逐字稿体积提示。
+- **V1.4.1**：新增 `/courses/` 课程中心多课程深度扫描与自动选课跳转看板。
+- **V1.4.0**：升级原生极微音量保活与双阶自动播放破局，接入 MediaSession 接管与防作弊弹窗自动消除；新增打开网页/登录页秒进播放页。
+- **V1.3.0**：引入 Web Worker 独立时钟彻底解决切标签页降频停播；新增缓冲卡死自愈与定时平滑刷新。
+- **V1.2.0**：新增一键导出官方 AI 结构化大纲、核心问答题库（Q&A）、知识金句与全文逐字稿。
+- **V1.0.0 ~ V1.1.0**：实现基础防切屏拦截、Aliplayer 拖动解锁、小节/跨课连播与悬浮 HUD 控制面板。
 
 ---
 
 ## ⚠️ 注意事项与免责声明
 
-1. **学时统计合规说明**：该平台后端（`courseLearning.create`）会校验实际上报的累计累积秒数（`totalDuration`）与最大播放时间（`maxPlayedTime`）。建议使用常规倍速（1.0x ~ 1.5x）进行学习，请勿尝试使用百倍速脚本修改时间轴，以免后端审计判定学时异常。
-2. **多端登录提示**：脚本已隔离当前浏览器内部的多标签冲突，但如果账号在手机端或其他电脑同时登录，可能会触发服务端的单点登录下线。
-3. **免责声明**：本项目仅供高校教师学术交流、自动化辅助及个人学习提升使用，请遵守相关网络培训规范与用户协议。
+1. **学时统计合规说明**：平台后端会校验实际上报的累计播放秒数与最大播放时间，建议使用常规倍速（`1.0x ~ 1.5x`）正常挂机学习，切勿异常篡改时间轴。
+2. **多端登录提示**：脚本已隔离同浏览器多标签页冲突，但若同一账号在手机端或其他电脑同时登录，可能会触发平台单点登录下线。
+3. **免责声明**：本项目仅供高校教师个人学习辅助与技术交流使用，请遵守相关网络培训平台规范与用户协议，勿将下载的课程视频用于任何商业或公开传播用途。
+
+---
+
+## 📄 开源协议
+
+本项目基于 [MIT License](https://opensource.org/licenses/MIT) 开源。

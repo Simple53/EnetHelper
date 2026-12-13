@@ -1,9 +1,14 @@
 // ==UserScript==
 // @name         全国高校网培/AIGC赋能高教 - 学习播放助手(V1.5.0)
-// @namespace    https://github.com/Simple53/enetHelper
+// @namespace    https://github.com/Simple53/EnetHelper
 // @version      1.5.0
 // @description  专为全国高校教师网络培训中心平台(aigc.enetedu.com)打造的高效播放助手：课程中心多课程智能扫描未完成自动进入、打开网页/登录页秒进播放页开播、双阶激活破局后台永不暂停、全域失焦拦截、原生微音量防Chromium后台休眠、MediaSession系统级托管、独立Worker时钟防降频、常见防作弊弹窗自动点击消除、缓冲超时自动救活、定时平滑刷新、小节连播与跨课全自动连播、一键解锁未选修课程、一键导出全课官方大纲题库全书(Markdown/JSON)、全课高清视频批量下载(Aria2/Windows离线断点续传脚本包解决大文件崩溃与目录分类)
 // @author       Simple53
+// @homepageURL  https://github.com/Simple53/EnetHelper
+// @supportURL   https://github.com/Simple53/EnetHelper/issues
+// @updateURL    https://raw.githubusercontent.com/Simple53/EnetHelper/main/enet_study_assistant.user.js
+// @downloadURL  https://raw.githubusercontent.com/Simple53/EnetHelper/main/enet_study_assistant.user.js
+// @license      MIT
 // @match        *://aigc.enetedu.com/*
 // @match        *://*.enetedu.com/*
 // @run-at       document-start
