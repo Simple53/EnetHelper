@@ -6,8 +6,8 @@
 // @author       Simple53
 // @homepageURL  https://github.com/Simple53/EnetHelper
 // @supportURL   https://github.com/Simple53/EnetHelper/issues
-// @updateURL    https://raw.githubusercontent.com/Simple53/EnetHelper/main/enet_study_assistant.user.js
-// @downloadURL  https://raw.githubusercontent.com/Simple53/EnetHelper/main/enet_study_assistant.user.js
+// @updateURL    https://fastly.jsdelivr.net/gh/Simple53/EnetHelper@main/enet_study_assistant.user.js
+// @downloadURL  https://fastly.jsdelivr.net/gh/Simple53/EnetHelper@main/enet_study_assistant.user.js
 // @license      MIT
 // @match        *://aigc.enetedu.com/*
 // @match        *://*.enetedu.com/*

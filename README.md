@@ -10,7 +10,7 @@
 **专为全国高校教师网络培训中心平台（`aigc.enetedu.com`）打造的高效学习辅助用户脚本（Userscript）。**  
 支持打开网页秒进播放页、课程中心智能扫描、彻底解决后台切屏休眠、小节与跨课全自动连播、一键解锁未选修课程、批量下载全课高清视频，以及一键导出官方 AI 知识库大纲与题库全书。
 
-[**⚡ 点击一键订阅安装脚本**](https://raw.githubusercontent.com/Simple53/EnetHelper/main/enet_study_assistant.user.js) · [**📖 使用说明**](#-使用指南) · [**🛠️ 功能特性**](#-核心功能) · [**🐛 问题反馈**](https://github.com/Simple53/EnetHelper/issues)
+[**⚡ 国内直连一键订阅安装**](https://fastly.jsdelivr.net/gh/Simple53/EnetHelper@main/enet_study_assistant.user.js) · [**🌐 GitHub 原生订阅**](https://raw.githubusercontent.com/Simple53/EnetHelper/main/enet_study_assistant.user.js) · [**📖 使用说明**](#-使用指南) · [**🛠️ 功能特性**](#-核心功能) · [**🐛 问题反馈**](https://github.com/Simple53/EnetHelper/issues)
 
 </div>
 
@@ -30,23 +30,27 @@
 
 ### 第 2 步：通过订阅链接一键安装
 
-#### 方式 A：点击直接安装（推荐）
-已安装 Tampermonkey 后，直接点击下方链接，浏览器会自动拦截 `.user.js` 后缀并弹出安装确认页，点击 **「安装」** 即可：
+#### 方式 A：点击直接安装（推荐 · 国内免 VPN 直连）
+已安装 Tampermonkey 后，直接点击下方任意一条订阅链接，浏览器会自动弹出油猴安装确认页，点击 **「安装」** 即可：
 
-- **GitHub 官方 Raw 订阅链接**：  
+- **国内直连 CDN 订阅链接（推荐 · Fastly jsDelivr，免 VPN）**：  
+  👉 https://fastly.jsdelivr.net/gh/Simple53/EnetHelper@main/enet_study_assistant.user.js
+- **国内实时镜像订阅链接（无缓存，秒同步最新提交）**：  
+  👉 https://gh-proxy.com/https://raw.githubusercontent.com/Simple53/EnetHelper/main/enet_study_assistant.user.js
+- **GitHub 官方 Raw 链接（需境外网络环境）**：  
   👉 https://raw.githubusercontent.com/Simple53/EnetHelper/main/enet_study_assistant.user.js
 
 #### 方式 B：在 Tampermonkey 中手动导入订阅 URL
 若点击链接未自动跳转安装页面，可手动导入：
 1. 点击浏览器右上角 **Tampermonkey 图标** → **「管理面板」**。
 2. 切换到顶部 **「实用工具」** 选项卡。
-3. 在 **「从 URL 安装」** 输入框中粘贴以下订阅地址并点击 **「安装」**：
+3. 在 **「从 URL 安装」** 输入框中粘贴国内直连订阅地址并点击 **「安装」**：
    ```text
-   https://raw.githubusercontent.com/Simple53/EnetHelper/main/enet_study_assistant.user.js
+   https://fastly.jsdelivr.net/gh/Simple53/EnetHelper@main/enet_study_assistant.user.js
    ```
-4. 脚本内置 `@updateURL` 与 `@downloadURL`，后续只需在管理面板点击「检查用户脚本更新」即可自动升级。
+4. 脚本内置国内直连 `@updateURL` 与 `@downloadURL`，后续在管理面板点击「检查用户脚本更新」也无需 VPN 即可自动升级。
 
-> 💡 **国内网络加速备选**：如果无法直接访问 `raw.githubusercontent.com`，可使用国内镜像加速前缀替换上述 URL（如 `https://gh-proxy.com/https://raw.githubusercontent.com/Simple53/EnetHelper/main/enet_study_assistant.user.js`），或直接下载仓库中的 [`enet_study_assistant.user.js`](./enet_study_assistant.user.js) 拖入管理面板安装。
+> 💡 **本地手动安装备选**：也可直接下载仓库中的 [`enet_study_assistant.user.js`](./enet_study_assistant.user.js) 拖入 Tampermonkey 管理面板安装。
 
 ---
 
