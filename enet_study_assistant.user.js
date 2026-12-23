@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         全国高校网培/AIGC赋能高教 - 学习播放助手(V1.5.0)
+// @name         全国高校网培/AIGC赋能高教 - 学习播放助手(V1.6.0)
 // @namespace    https://github.com/Simple53/EnetHelper
-// @version      1.5.0
-// @description  专为全国高校教师网络培训中心平台(aigc.enetedu.com)打造的高效播放助手：课程中心多课程智能扫描未完成自动进入、打开网页/登录页秒进播放页开播、双阶激活破局后台永不暂停、全域失焦拦截、原生微音量防Chromium后台休眠、MediaSession系统级托管、独立Worker时钟防降频、常见防作弊弹窗自动点击消除、缓冲超时自动救活、定时平滑刷新、小节连播与跨课全自动连播、一键解锁未选修课程、一键导出全课官方大纲题库全书(Markdown/JSON)、全课高清视频批量下载(Aria2/Windows离线断点续传脚本包解决大文件崩溃与目录分类)
+// @version      1.6.0
+// @description  专为全国高校教师网络培训中心平台(aigc.enetedu.com)打造的高效播放助手：基于网页缓存的自动登录与无感Token续期、三级智能卡顿自愈彻底解决连续播放同一秒死循环、黄色警告弹窗识别与安全避让、课程中心多课程智能扫描、开页/登录页秒进播放页、双阶激活后台永不暂停、独立Worker时钟防降频、定时平滑刷新、小节与跨课连播、一键解锁未选修课程、导出全课大纲题库(Markdown/JSON)与视频批量离线断点续传下载
 // @author       Simple53
 // @homepageURL  https://github.com/Simple53/EnetHelper
 // @supportURL   https://github.com/Simple53/EnetHelper/issues
@@ -17,7 +17,7 @@
 
 (function () {
     'use strict';
-    console.log("[enetHelper V1.5.0] 全国高校教师网培学习播放助手已启动(未选课解锁+全课视频断点续传+大纲题库全书)...");
+    console.log("[enetHelper V1.6.0] 全国高校教师网培学习播放助手已启动(防同秒卡顿死循环+缓存自动登录+无感续期)...");
 
     // =========================================================================
     // 0. 主页面上下文核心注入：从底层彻底阻断切屏暂停 + 多窗口冲突 + 后台保活
@@ -112,37 +112,44 @@
         function applyVideoMute(video) {
             if (!video) return;
             var autoMute = localStorage.getItem('enet_auto_mute') !== 'false';
-            if (autoMute) {
-                // 关键技术突破：如果设为 video.muted = true，Chromium判定为无声媒体，切到后台会挂起解码！
-                // 必须设为极其微弱的音量(0.0001)且保持 muted=false，物理绝对静音，但浏览器判定为活跃发声媒体豁免后台暂停！
-                video.muted = false;
-                video.volume = 0.0001;
-            } else {
-                video.muted = false;
-                video.volume = 1.0;
+            var targetMuted = false;
+            var targetVolume = autoMute ? 0.0001 : 1.0;
+            // 脏检查：避免每 500ms 重复写入触发多余 volumechange 事件
+            if (video.muted !== targetMuted) {
+                video.muted = targetMuted;
+            }
+            if (Math.abs((video.volume || 0) - targetVolume) > 0.00005) {
+                try { video.volume = targetVolume; } catch (_) {}
             }
         }
+        window._enetApplyMute = applyVideoMute;
 
         // 系统级 MediaSession API 持续挂载与防暂停托管
         function setupMediaSession() {
-            if ('mediaSession' in navigator) {
+            if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && navigator.mediaSession) {
                 try {
-                    navigator.mediaSession.playbackState = 'playing';
-                    var resumePlay = function () {
-                        var v = document.querySelector('video');
-                        if (v && window._masterEnabled && !window._allowUserPause) {
-                            try { v.play(); } catch (_) {}
-                        }
-                    };
-                    navigator.mediaSession.setActionHandler('pause', function () {
-                        if (window._allowUserPause) return;
-                        console.log("[enetHelper] 拦截系统级 MediaSession pause 指令，维持播放");
-                        resumePlay();
-                    });
-                    navigator.mediaSession.setActionHandler('play', resumePlay);
+                    if (navigator.mediaSession.playbackState !== 'playing' && window._masterEnabled && !window._allowUserPause) {
+                        navigator.mediaSession.playbackState = 'playing';
+                    }
+                    if (!window._enetMediaSessionBound) {
+                        window._enetMediaSessionBound = true;
+                        var resumePlay = function () {
+                            var v = document.querySelector('video');
+                            if (v && window._masterEnabled && !window._allowUserPause) {
+                                try { v.play(); } catch (_) {}
+                            }
+                        };
+                        navigator.mediaSession.setActionHandler('pause', function () {
+                            if (window._allowUserPause) return;
+                            console.log("[enetHelper] 拦截系统级 MediaSession pause 指令，维持播放");
+                            resumePlay();
+                        });
+                        navigator.mediaSession.setActionHandler('play', resumePlay);
+                    }
                 } catch (_) {}
             }
         }
+        window._enetSetupMediaSession = setupMediaSession;
 
         // 持续微音频信号保活 (白噪音/微弱振荡维持系统音频通道畅通)
         function initConstantWakeOscillator() {
@@ -166,18 +173,113 @@
             } catch (_) {}
         }
 
-        // 自动侦测并关闭常见防作弊/继续观看/题目弹窗
+        // 判断元素是否属于本助手自己的 UI（严禁自动误点）
+        function isHelperElement(el) {
+            if (!el || typeof el.closest !== 'function') return false;
+            return Boolean(el.closest('#enet-assistant-hud, #enet-export-modal, #enet-video-download-modal, #enet-course-center-banner, #enet-auto-start-banner, #enet-login-banner'));
+        }
+
+        function isElementVisible(el) {
+            if (!el) return false;
+            if (el.offsetParent !== null) return true;
+            try {
+                var style = window.getComputedStyle(el);
+                return style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0';
+            } catch (_) {
+                return false;
+            }
+        }
+
+        // 侦测网页黄色警告弹窗 / Toast 提示并安全避让
+        var lastWarningHandledText = '';
+        var lastWarningHandledAt = 0;
+
+        function detectWarningToasts() {
+            try {
+                var warningSelectors = [
+                    '.ant-message-warning',
+                    '.ant-alert-warning',
+                    '.ant-notification-notice-warning',
+                    '.el-message--warning',
+                    '.el-alert--warning',
+                    '[class*="toast"][class*="warn"]',
+                    '[class*="message"][class*="warn"]',
+                    '[class*="alert"][class*="warn"]',
+                    '[class*="bg-yellow"]',
+                    '[class*="bg-amber"]'
+                ].join(',');
+                var candidates = Array.from(document.querySelectorAll(warningSelectors));
+                for (var i = 0; i < candidates.length; i++) {
+                    var el = candidates[i];
+                    if (isHelperElement(el) || !isElementVisible(el)) continue;
+                    var text = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+                    if (!text || text.length > 200) continue;
+
+                    var now = Date.now();
+                    if (text === lastWarningHandledText && now - lastWarningHandledAt < 5000) continue;
+                    lastWarningHandledText = text;
+                    lastWarningHandledAt = now;
+
+                    window._enetLastWarningText = text;
+                    window._enetLastWarningAt = now;
+                    console.warn('[enetHelper] 检测到网页黄色警告弹窗:', text);
+
+                    // 1. 拖动 / 快进 / 进度异常类警告：立即禁止主动 seek 踢活 30 秒，避免循环触发
+                    if (/拖动|快进|跳播|进度|请勿操作|watchEndTime|异常播放|未看完/i.test(text)) {
+                        window._enetSeekBlockedUntil = now + 30000;
+                        if (window._enetShowStatus) {
+                            window._enetShowStatus('检测到平台提示，已暂停自动踢活 30s 防止卡死');
+                        }
+                    }
+
+                    // 2. 倍速异常类警告：自动临时回退 1.0x 原速
+                    if (/倍速|太快|播放速度|异常速度/i.test(text)) {
+                        window._enetForceNormalSpeedUntil = now + 120000;
+                        var v = document.querySelector('video');
+                        if (v && origDesc && origDesc.set) {
+                            try { origDesc.set.call(v, 1.0); } catch (_) {}
+                        }
+                        if (window._enetShowStatus) {
+                            window._enetShowStatus('检测到倍速警告，已临时恢复 1.0x 原速');
+                        }
+                    }
+
+                    // 3. 登录过期 / 未登录提示：尝试使用缓存 refreshToken 静默续期
+                    if (/登录已过期|请重新登录|未登录|登录失效|token|凭证过期|401/i.test(text)) {
+                        if (window._enetTrySilentRefresh) {
+                            window._enetTrySilentRefresh('warning-toast');
+                        }
+                    }
+                }
+            } catch (_) {}
+        }
+        window._enetDetectWarningToasts = detectWarningToasts;
+
+        // 自动侦测并关闭真正的弹窗对话框（严格限定在弹窗容器内，绝不误点普通页面按钮）
+        var lastDialogClickAt = 0;
+
         function dismissOverlayDialogs() {
-            var modalButtons = Array.from(document.querySelectorAll('button, div[role="button"], a.ant-btn'));
-            for (var i = 0; i < modalButtons.length; i++) {
-                var btn = modalButtons[i];
-                var text = (btn.innerText || '').trim();
-                if (/^(确定|继续学习|继续播放|我知道了|开始播放|知道了|提交|跳过|关闭|确认)$/i.test(text) ||
-                    text.includes('继续学习') || text.includes('继续播放') || text.includes('我知道了')) {
-                    var modal = btn.closest('[class*="modal"], [class*="dialog"], [class*="popup"], [class*="alert"], [class*="confirm"]');
-                    if (modal || btn.offsetParent !== null) {
-                        console.log("[enetHelper] 自动点击继续学习/防作弊弹窗按钮: " + text);
+            var now = Date.now();
+            if (now - lastDialogClickAt < 3000) return;
+
+            var dialogSelector = '[role="dialog"], [role="alertdialog"], .ant-modal-wrap, .ant-modal, .el-dialog, .el-message-box, [class*="modal-content"], [class*="dialog-content"]';
+            var dialogs = Array.from(document.querySelectorAll(dialogSelector));
+            for (var d = 0; d < dialogs.length; d++) {
+                var dialog = dialogs[d];
+                if (isHelperElement(dialog) || !isElementVisible(dialog)) continue;
+
+                var modalButtons = Array.from(dialog.querySelectorAll('button, div[role="button"], a.ant-btn'));
+                for (var i = 0; i < modalButtons.length; i++) {
+                    var btn = modalButtons[i];
+                    if (isHelperElement(btn) || !isElementVisible(btn)) continue;
+                    var text = (btn.innerText || '').trim();
+                    // 严格匹配防挂机/继续观看/知道了类按钮，移除高危的“提交/跳过/关闭”以免误触答题表单
+                    if (/^(确定|继续学习|继续播放|我知道了|开始播放|知道了|确认)$/i.test(text) ||
+                        text.includes('继续学习') || text.includes('继续播放') || text.includes('我知道了')) {
+                        lastDialogClickAt = now;
+                        console.log("[enetHelper] 自动点击弹窗确认按钮: " + text);
                         try { btn.click(); } catch (_) {}
+                        return;
                     }
                 }
             }
@@ -239,13 +341,16 @@
         };
 
         // =============================================================
-        // 核心突破 7：劫持 playbackRate Setter 与倍速解锁
+        // 核心突破 7：劫持 playbackRate Setter 与倍速解锁 (支持倍速警告自动避让)
         // =============================================================
         var origDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'playbackRate');
         if (origDesc) {
             Object.defineProperty(HTMLMediaElement.prototype, 'playbackRate', {
                 get: function () { return origDesc.get.call(this); },
                 set: function (val) {
+                    if (window._enetForceNormalSpeedUntil && Date.now() < window._enetForceNormalSpeedUntil) {
+                        return origDesc.set.call(this, 1.0);
+                    }
                     if (window._masterEnabled && window._targetSpeed && window._targetSpeed !== 1.0) {
                         return origDesc.set.call(this, window._targetSpeed);
                     }
@@ -293,13 +398,19 @@
                             return origPlayerPause.apply(this, arguments);
                         };
                         if (typeof player.on === 'function') {
+                            var lastAliResumeAt = 0;
                             player.on('pause', function () {
-                                if (window._masterEnabled && !window._allowUserPause) {
-                                    console.log("[enetHelper] Aliplayer 内部触发 pause 事件，自动立即唤醒 play()");
-                                    setTimeout(function () {
-                                        try { player.play(); } catch (_) {}
-                                    }, 60);
-                                }
+                                var v = document.querySelector('video');
+                                if (!window._masterEnabled || window._allowUserPause || window._isSeeking) return;
+                                if (v && (v.ended || (v.duration && v.currentTime >= v.duration - 0.8))) return;
+                                var now = Date.now();
+                                if (now - lastAliResumeAt < 800) return;
+                                lastAliResumeAt = now;
+                                console.log("[enetHelper] Aliplayer 内部触发 pause 事件，延迟安全唤醒 play()");
+                                setTimeout(function () {
+                                    if (!window._masterEnabled || window._allowUserPause || window._isSeeking) return;
+                                    try { player.play(); } catch (_) {}
+                                }, 180);
                             });
                         }
                     } catch (_) {}
@@ -341,9 +452,41 @@
         }
 
         // =============================================================
-        // 核心突破 9：拦截 fetch 与 XHR 自动捕获鉴权凭证与课程数据
+        // 核心突破 9：拦截 fetch 与 XHR 自动捕获鉴权凭证(含 refreshToken)与课程数据
         // =============================================================
         window._enetAuthToken = '';
+
+        function saveAuthPayload(payload) {
+            if (!payload || typeof payload !== 'object') return;
+            var data = payload.data && typeof payload.data === 'object' ? payload.data : payload;
+            var accessToken = data.accessToken || data.access_token || data.token || '';
+            var refreshToken = data.refreshToken || data.refresh_token || '';
+            var expiresTime = data.expiresTime || data.expires_time || data.expiresIn || 0;
+            var userId = data.userId || data.user_id || '';
+            if (!accessToken && !refreshToken) return;
+
+            try {
+                var existing = {};
+                try { existing = JSON.parse(localStorage.getItem('enet_auth_cache') || '{}') || {}; } catch (_) {}
+                var nextCache = {
+                    accessToken: accessToken ? String(accessToken).replace(/^Bearer\s+/i, '').trim() : (existing.accessToken || ''),
+                    refreshToken: refreshToken ? String(refreshToken).trim() : (existing.refreshToken || ''),
+                    expiresTime: expiresTime ? (expiresTime < 1e12 && expiresTime > 0 && expiresTime < 86400 * 365 ? Date.now() + expiresTime * 1000 : Number(expiresTime)) : (existing.expiresTime || 0),
+                    userId: userId || existing.userId || '',
+                    updatedAt: Date.now()
+                };
+                localStorage.setItem('enet_auth_cache', JSON.stringify(nextCache));
+                if (nextCache.accessToken) {
+                    window._enetAuthToken = nextCache.accessToken;
+                    localStorage.setItem('enet_auth_token', nextCache.accessToken);
+                }
+                if (nextCache.refreshToken) {
+                    localStorage.setItem('enet_refresh_token', nextCache.refreshToken);
+                }
+                console.log("[enetHelper] 已捕获并缓存登录凭证 (含 refreshToken:", Boolean(nextCache.refreshToken), ")");
+            } catch (_) {}
+        }
+        window._enetSaveAuthPayload = saveAuthPayload;
 
         function extractAndSaveToken(headers) {
             if (!headers) return;
@@ -355,7 +498,7 @@
             }
             if (auth && typeof auth === 'string') {
                 var clean = auth.replace(/^Bearer\s+/i, '').trim();
-                if (clean) {
+                if (clean && clean !== 'null' && clean !== 'undefined') {
                     window._enetAuthToken = clean;
                     try { localStorage.setItem('enet_auth_token', clean); } catch (_) {}
                 }
@@ -374,7 +517,12 @@
                 var response = await origFetch.apply(this, arguments);
                 try {
                     var url = typeof arguments[0] === 'string' ? arguments[0] : (arguments[0] && arguments[0].url) || '';
-                    if (url.includes('topic-detail')) {
+                    if (/\/(?:auth\/login|auth\/refresh-token|signInByAccount|signInByPhonePassCode|syncToken)/i.test(url)) {
+                        var authClone = response.clone();
+                        authClone.json().then(function (data) {
+                            saveAuthPayload(data);
+                        }).catch(function () {});
+                    } else if (url.includes('topic-detail')) {
                         var clone = response.clone();
                         clone.json().then(function (data) {
                             if (data && data.data && data.data.courses) {
@@ -393,6 +541,12 @@
                                 window._currentTreeList = Array.isArray(data.data) ? data.data : [];
                             }
                         }).catch(function () {});
+                    }
+                    // 若接口返回 HTTP 401，自动尝试使用缓存 refreshToken 静默续期
+                    if (response && response.status === 401 && !url.includes('refresh-token')) {
+                        if (window._enetTrySilentRefresh) {
+                            window._enetTrySilentRefresh('http-401');
+                        }
                     }
                 } catch (_) {}
                 return response;
@@ -416,43 +570,80 @@
         }
 
         // =============================================================
-        // 核心突破 10：独立 Web Worker 高频后台时钟 (彻底免疫浏览器降频)
+        // 核心突破 10：独立 Web Worker 高频后台时钟 (彻底免疫浏览器降频 + 三级卡顿自愈)
         // =============================================================
+        var lastVideoSrc = '';
         var lastVideoTime = 0;
         var lastAdvanceAt = Date.now();
+        var lastSoftKickAt = 0;
+        var lastSeekKickAt = 0;
+        var lastErrorCheckAt = 0;
 
         function runBackgroundWatchdogTick() {
+            detectWarningToasts();
             dismissOverlayDialogs();
             setupMediaSession();
 
             var v = document.querySelector('video');
             if (!v) return;
 
+            var currentSrc = v.currentSrc || v.src || '';
+            if (currentSrc && currentSrc !== lastVideoSrc) {
+                // 切换了新视频源，立即重置卡顿基准，避免误判卡死
+                lastVideoSrc = currentSrc;
+                lastVideoTime = v.currentTime || 0;
+                lastAdvanceAt = Date.now();
+                lastSoftKickAt = 0;
+                lastSeekKickAt = 0;
+            }
+
             if (!v._enetBound) {
                 v._enetBound = true;
                 origAddEventListener.call(v, 'seeking', function () { window._isSeeking = true; });
                 origAddEventListener.call(v, 'seeked', function () {
+                    lastVideoTime = v.currentTime || 0;
+                    lastAdvanceAt = Date.now();
                     setTimeout(function () { window._isSeeking = false; }, 350);
                 });
                 origAddEventListener.call(v, 'pause', function () {
                     if (window._masterEnabled && !window._allowUserPause && !window._isSeeking && !v.ended) {
-                        Promise.resolve().then(function () {
-                            window._studyAssistantPlay && window._studyAssistantPlay(v);
-                        });
+                        setTimeout(function () {
+                            if (window._masterEnabled && !window._allowUserPause && !window._isSeeking && !v.ended && v.paused) {
+                                window._studyAssistantPlay && window._studyAssistantPlay(v);
+                            }
+                        }, 150);
                     }
                 });
                 ['loadedmetadata', 'canplay', 'loadeddata', 'playing'].forEach(function (type) {
                     origAddEventListener.call(v, type, function () {
                         applyVideoMute(v);
                         setupMediaSession();
-                        window._studyAssistantPlay && window._studyAssistantPlay(v);
+                        if (type === 'playing') {
+                            lastVideoTime = v.currentTime || 0;
+                            lastAdvanceAt = Date.now();
+                        }
+                        if (type === 'loadedmetadata' || type === 'canplay') {
+                            window._studyAssistantPlay && window._studyAssistantPlay(v);
+                        }
                     });
                 });
                 origAddEventListener.call(v, 'error', function (err) {
-                    console.warn("[enetHelper] 捕获到视频播放底层错误，准备自动重载刷新...", err);
-                    if (window._refreshProgressPage) {
-                        window._refreshProgressPage(v, '视频源加载异常重试');
-                    }
+                    var nowErr = Date.now();
+                    if (nowErr - lastErrorCheckAt < 5000) return;
+                    lastErrorCheckAt = nowErr;
+                    // 延迟 2s 确认不是切换课程/小节时的瞬态空 src 错误
+                    setTimeout(function () {
+                        if (window._enetIsNavigating) return;
+                        var curV = document.querySelector('video');
+                        if (!curV || !curV.error) return;
+                        var code = curV.error.code || 0;
+                        if (code >= 2 && (curV.currentSrc || curV.src)) {
+                            console.warn("[enetHelper] 确认视频底层错误 (code=" + code + ")，准备带冷却重载...", err);
+                            if (window._refreshProgressPage) {
+                                window._refreshProgressPage(curV, '视频源加载异常重试');
+                            }
+                        }
+                    }, 2000);
                 });
             }
 
@@ -460,34 +651,56 @@
 
             if (!window._masterEnabled) return;
 
-            var targetSpeed = parseFloat(localStorage.getItem('enet_custom_speed') || '1.0');
-            if (targetSpeed && Math.abs(v.playbackRate - targetSpeed) > 0.05) {
+            var forceNormal = window._enetForceNormalSpeedUntil && Date.now() < window._enetForceNormalSpeedUntil;
+            var targetSpeed = forceNormal ? 1.0 : parseFloat(localStorage.getItem('enet_custom_speed') || '1.0');
+            if (targetSpeed && Math.abs((v.playbackRate || 1) - targetSpeed) > 0.05) {
                 if (origDesc && origDesc.set) origDesc.set.call(v, targetSpeed);
                 else v.playbackRate = targetSpeed;
             }
 
-            if (Math.abs(v.currentTime - lastVideoTime) > 0.25) {
-                lastVideoTime = v.currentTime;
-                lastAdvanceAt = Date.now();
+            var now = Date.now();
+            var curTime = v.currentTime || 0;
+
+            if (Math.abs(curTime - lastVideoTime) > 0.25) {
+                lastVideoTime = curTime;
+                lastAdvanceAt = now;
             } else if (!v.paused && !v.ended && !window._allowUserPause && !window._isSeeking &&
-                v.readyState >= 2 && v.currentTime < (v.duration || Infinity) - 1.0) {
-                var stalledMs = Date.now() - lastAdvanceAt;
-                if (stalledMs > 28000) {
-                    console.warn("[enetHelper] 检测到时间轴严重卡死超过 28s，触发断点自动救活刷新...");
-                    lastAdvanceAt = Date.now();
+                !window._enetIsNavigating && v.readyState >= 1 && curTime < (v.duration || Infinity) - 1.0) {
+                var stalledMs = now - lastAdvanceAt;
+                var seekBlocked = window._enetSeekBlockedUntil && now < window._enetSeekBlockedUntil;
+
+                if (stalledMs > 40000) {
+                    console.warn("[enetHelper] 检测到时间轴严重卡死超过 40s (time=" + curTime.toFixed(1) + "s)，触发防死循环断点救活刷新...");
+                    lastAdvanceAt = now;
                     if (window._refreshProgressPage) {
                         window._refreshProgressPage(v, '缓冲长时间卡死救活');
                     }
-                } else if (stalledMs > 12000) {
-                    console.log("[enetHelper] 检测到时间轴停滞超过 12s，执行后台微快进 0.1s 踢活...");
+                } else if (stalledMs > 18000 && v.readyState >= 3 && !seekBlocked && (now - lastSeekKickAt > 12000)) {
+                    // 仅在数据已就绪(readyState>=3)且未被平台警告禁止拖动时轻推一次，12s冷却绝不连发
+                    lastSeekKickAt = now;
+                    console.log("[enetHelper] 数据已缓冲但时间轴停滞超过 18s，执行轻推 +0.5s 踢活...");
+                    window._isSeeking = true;
                     try {
-                        v.currentTime += 0.1;
-                    } catch (_) {}
+                        v.currentTime = Math.min((v.duration || Infinity) - 0.5, curTime + 0.5);
+                    } catch (_) {
+                        window._isSeeking = false;
+                    }
+                    window._studyAssistantPlay && window._studyAssistantPlay(v);
+                } else if (stalledMs > 8000 && (now - lastSoftKickAt > 6000)) {
+                    // 轻微卡顿优先软唤醒，绝不主动修改 currentTime 以免触发平台黄色弹窗
+                    lastSoftKickAt = now;
+                    console.log("[enetHelper] 检测到播放短暂停滞 (" + Math.round(stalledMs / 1000) + "s, readyState=" + v.readyState + ")，执行无损软唤醒...");
+                    if (window._enetAudioCtx && window._enetAudioCtx.state === 'suspended') {
+                        window._enetAudioCtx.resume().catch(function () {});
+                    }
+                    if (window._currentAliplayer && typeof window._currentAliplayer.play === 'function') {
+                        try { window._currentAliplayer.play(); } catch (_) {}
+                    }
                     window._studyAssistantPlay && window._studyAssistantPlay(v);
                 }
             }
 
-            if (v.paused && !v.ended && v.currentTime < (v.duration || 999999) - 0.8 && !window._allowUserPause && !window._isSeeking) {
+            if (v.paused && !v.ended && curTime < (v.duration || 999999) - 0.8 && !window._allowUserPause && !window._isSeeking && !window._enetIsNavigating) {
                 window._studyAssistantPlay && window._studyAssistantPlay(v);
             }
         }
@@ -534,6 +747,19 @@
         console.log("[enetHelper 内核] 核心防护与注入完成");
     })();
 
+    // 外部作用域安全转发，彻底消除 ReferenceError
+    function applyVideoMute(video) {
+        if (typeof window._enetApplyMute === 'function') {
+            window._enetApplyMute(video);
+        }
+    }
+
+    function setupMediaSession() {
+        if (typeof window._enetSetupMediaSession === 'function') {
+            window._enetSetupMediaSession();
+        }
+    }
+
     // =========================================================================
     // 1. 配置管理与数据持久化
     // =========================================================================
@@ -546,44 +772,103 @@
         crossCourse: localStorage.getItem('enet_cross_course') !== 'false',
         autoMute: localStorage.getItem('enet_auto_mute') !== 'false',
         refreshMinutes: parseInt(localStorage.getItem('enet_refresh_minutes') || '20', 10),
-        autoJumpPlay: localStorage.getItem('enet_auto_jump_play') !== 'false'
+        autoJumpPlay: localStorage.getItem('enet_auto_jump_play') !== 'false',
+        autoLogin: localStorage.getItem('enet_auto_login') !== 'false'
     };
 
     // =========================================================================
-    // 定时刷新与断点续播管理 (防止长时间播放内存泄漏、视频缓冲锁死)
+    // 定时刷新与断点续播管理 (防同秒死循环 + 冷却保护 + 防止内存泄漏)
     // =========================================================================
     var lastPeriodicRefreshTime = Date.now();
+    var lastReloadAttemptAt = 0;
 
-    function refreshProgressPage(video, reason) {
+    function refreshProgressPage(video, reason, force) {
+        var now = Date.now();
+        // 全局冷却：15 秒内不重复自动 reload（防止错误风暴疯狂刷新）
+        if (!force && now - lastReloadAttemptAt < 15000) {
+            console.log("[enetHelper] 跳过重复刷新(冷却中): " + reason);
+            return false;
+        }
         try {
-            var cur = (video && Number.isFinite(video.currentTime)) ? Math.max(0, video.currentTime - 1) : 0;
+            var cur = (video && Number.isFinite(video.currentTime)) ? Math.max(0, video.currentTime) : 0;
+            var prevRaw = sessionStorage.getItem('enet_refresh_resume');
+            var prev = prevRaw ? JSON.parse(prevRaw) : null;
+            var retryCount = 1;
+            var sameSpot = false;
+
+            if (prev && prev.url === window.location.href && (now - (prev.timestamp || 0) < 180000)) {
+                if (Math.abs((prev.rawTime != null ? prev.rawTime : prev.time) - cur) < 3.0) {
+                    sameSpot = true;
+                    retryCount = (prev.retryCount || 1) + 1;
+                }
+            }
+
+            // 连续在同一秒卡死达到 3 次：停止自动 reload，防止无限循环播放同一秒
+            if (!force && reason !== '定时刷新' && sameSpot && retryCount > 3) {
+                console.warn("[enetHelper] 同一位置 (" + cur.toFixed(1) + "s) 已连续重试 " + (retryCount - 1) + " 次，停止自动刷新以防死循环！");
+                sessionStorage.removeItem('enet_refresh_resume');
+                showStatus('该秒位置多次卡顿，已停止自动刷新(请检查网络或手动拖动)');
+                return false;
+            }
+
+            // 连续卡在同一秒第 2 次起，自动前跳 +2s 跳过坏分片/卡死帧，不再减 1s 回原地循环！
+            var resumeTime = cur;
+            if (reason === '定时刷新') {
+                resumeTime = Math.max(0, cur - 0.5);
+            } else if (sameSpot && retryCount >= 2) {
+                var dur = (video && Number.isFinite(video.duration)) ? video.duration : Infinity;
+                resumeTime = Math.min(dur - 1.0, cur + 2.0);
+                console.warn("[enetHelper] 检测到同秒重复卡死，断点前移 +2s 避开坏帧: " + cur.toFixed(1) + "s -> " + resumeTime.toFixed(1) + "s");
+            }
+
             var resumeData = {
                 url: window.location.href,
-                time: cur,
-                timestamp: Date.now(),
+                rawTime: cur,
+                time: Math.max(0, resumeTime),
+                retryCount: retryCount,
+                timestamp: now,
                 reason: reason || '常规刷新'
             };
             sessionStorage.setItem('enet_refresh_resume', JSON.stringify(resumeData));
+            lastReloadAttemptAt = now;
             console.log("[enetHelper] 已暂存断点信息准备刷新页面: ", resumeData);
         } catch (_) {}
         window.location.reload();
+        return true;
     }
     window._refreshProgressPage = refreshProgressPage;
 
     function restorePlaybackPosition(video) {
         if (!video || video._enetRestored) return;
+        // 必须等待 metadata 就绪 (readyState >= 1) 后再恢复断点，避免与播放器初始化打架跳回同一秒
+        if ((video.readyState || 0) < 1) return;
         try {
             var raw = sessionStorage.getItem('enet_refresh_resume');
-            if (!raw) return;
+            if (!raw) {
+                video._enetRestored = true;
+                return;
+            }
             var data = JSON.parse(raw);
-            if (data && (Date.now() - data.timestamp < 180000)) { // 3分钟内断点有效
-                if (data.time > 0 && Math.abs(video.currentTime - data.time) > 2) {
-                    video.currentTime = data.time;
-                    console.log("[enetHelper] 成功从断点恢复播放进度: " + data.time.toFixed(1) + "s (原因: " + data.reason + ")");
-                    showStatus('已恢复断点进度: ' + Math.floor(data.time) + 's (' + data.reason + ')');
+            var isSameUrl = !data.url || data.url === window.location.href;
+            if (data && isSameUrl && (Date.now() - data.timestamp < 180000)) {
+                var targetTime = Number(data.time || 0);
+                if (targetTime > 0 && Math.abs((video.currentTime || 0) - targetTime) > 2) {
+                    var seekBlocked = window._enetSeekBlockedUntil && Date.now() < window._enetSeekBlockedUntil;
+                    if (!seekBlocked) {
+                        window._isSeeking = true;
+                        try {
+                            video.currentTime = targetTime;
+                            console.log("[enetHelper] 成功从断点恢复播放进度: " + targetTime.toFixed(1) + "s (重试#" + (data.retryCount || 1) + ", 原因: " + data.reason + ")");
+                            showStatus('已恢复断点进度: ' + Math.floor(targetTime) + 's (' + data.reason + ')');
+                        } catch (_) {}
+                        setTimeout(function () { window._isSeeking = false; }, 600);
+                    }
                 }
             }
-            sessionStorage.removeItem('enet_refresh_resume');
+            // 保留 retryCount 供 3 分钟内同秒卡死判断使用，仅标记本次视频已消费
+            if (data && Date.now() - data.timestamp > 180000) {
+                sessionStorage.removeItem('enet_refresh_resume');
+            }
         } catch (_) {}
         video._enetRestored = true;
     }
@@ -690,9 +975,276 @@
     };
 
     // =========================================================================
+    // 2.5 基于网页缓存的自动登录与无感 Token 续期引擎
+    // =========================================================================
+    var isRefreshingToken = false;
+    var lastRefreshAttemptAt = 0;
+    var loginSubmitAttempts = 0;
+    var loginListenerBound = false;
+
+    function isJwtExpired(token) {
+        if (!token || typeof token !== 'string') return true;
+        var parts = token.split('.');
+        if (parts.length !== 3) return false; // 非 JWT 令牌按未明确过期处理
+        try {
+            var base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+            var payload = JSON.parse(atob(base64));
+            if (payload && payload.exp) {
+                return Date.now() >= payload.exp * 1000 - 30000;
+            }
+        } catch (_) {}
+        return false;
+    }
+
+    function readAuthCacheFromBrowser() {
+        var result = { accessToken: '', refreshToken: '', expiresTime: 0, tokenKeys: [] };
+        try {
+            var saved = JSON.parse(localStorage.getItem('enet_auth_cache') || '{}') || {};
+            if (saved.accessToken) result.accessToken = String(saved.accessToken).replace(/^Bearer\s+/i, '').trim();
+            if (saved.refreshToken) result.refreshToken = String(saved.refreshToken).trim();
+            if (saved.expiresTime) result.expiresTime = Number(saved.expiresTime) || 0;
+        } catch (_) {}
+
+        function scanStorage(storage) {
+            if (!storage) return;
+            try {
+                for (var i = 0; i < storage.length; i++) {
+                    var k = storage.key(i);
+                    if (!k) continue;
+                    var lk = k.toLowerCase();
+                    if (lk === 'enet_auth_token' || lk === 'enet_refresh_token' || lk === 'enet_auth_cache' || lk === 'enet_login_creds') continue;
+                    var raw = storage.getItem(k);
+                    if (!raw || typeof raw !== 'string') continue;
+
+                    if (lk.includes('refreshtoken') || lk.includes('refresh_token') || lk.includes('refresh-token')) {
+                        if (!result.refreshToken && raw.length > 8 && raw.length < 1024 && !raw.startsWith('{')) {
+                            result.refreshToken = raw.replace(/^"|"$/g, '').trim();
+                        }
+                    } else if (lk.includes('token') || lk.includes('auth') || lk.includes('user') || lk.includes('persist')) {
+                        if (raw.startsWith('ey') || raw.startsWith('Bearer ')) {
+                            var clean = raw.replace(/^Bearer\s+/i, '').trim();
+                            if (!result.accessToken) result.accessToken = clean;
+                            result.tokenKeys.push(k);
+                        } else if (raw.startsWith('{')) {
+                            try {
+                                var obj = JSON.parse(raw);
+                                var candidate = obj.accessToken || obj.access_token || obj.token ||
+                                    obj.data?.accessToken || obj.data?.token ||
+                                    obj.state?.accessToken || obj.state?.token ||
+                                    obj.value?.accessToken || obj.value?.token;
+                                var refCand = obj.refreshToken || obj.refresh_token ||
+                                    obj.data?.refreshToken || obj.state?.refreshToken ||
+                                    obj.value?.refreshToken;
+                                if (candidate && typeof candidate === 'string' && !result.accessToken) {
+                                    result.accessToken = candidate.replace(/^Bearer\s+/i, '').trim();
+                                    result.tokenKeys.push(k);
+                                }
+                                if (refCand && typeof refCand === 'string' && !result.refreshToken) {
+                                    result.refreshToken = refCand.trim();
+                                }
+                            } catch (_) {}
+                        }
+                    }
+                }
+            } catch (_) {}
+        }
+
+        scanStorage(localStorage);
+        scanStorage(sessionStorage);
+
+        try {
+            var refMatch = document.cookie.match(/(?:^|;\s*)(?:refreshToken|refresh_token)=([^;]+)/i);
+            if (refMatch && !result.refreshToken) {
+                result.refreshToken = decodeURIComponent(refMatch[1]).trim();
+            }
+            var tokMatch = document.cookie.match(/(?:^|;\s*)(?:ACCESS_TOKEN|accessToken|token|Authorization)=([^;]+)/i);
+            if (tokMatch && !result.accessToken) {
+                result.accessToken = decodeURIComponent(tokMatch[1]).replace(/^Bearer\s+/i, '').trim();
+            }
+        } catch (_) {}
+
+        if (!result.accessToken) {
+            try { result.accessToken = localStorage.getItem('enet_auth_token') || ''; } catch (_) {}
+        }
+        if (!result.refreshToken) {
+            try { result.refreshToken = localStorage.getItem('enet_refresh_token') || ''; } catch (_) {}
+        }
+
+        return result;
+    }
+
+    function writeTokenBackToPlatformStorage(accessToken, refreshToken) {
+        if (!accessToken) return;
+        try {
+            window._enetAuthToken = accessToken;
+            localStorage.setItem('enet_auth_token', accessToken);
+            if (refreshToken) localStorage.setItem('enet_refresh_token', refreshToken);
+
+            var commonKeys = ['token', 'accessToken', 'ACCESS_TOKEN'];
+            commonKeys.forEach(function (k) {
+                if (localStorage.getItem(k) !== null) {
+                    var oldVal = localStorage.getItem(k) || '';
+                    if (!oldVal.startsWith('{')) {
+                        localStorage.setItem(k, accessToken);
+                    }
+                }
+            });
+
+            // 同步写回已有 JSON 缓存对象中的 token 字段
+            for (var i = 0; i < localStorage.length; i++) {
+                var k = localStorage.key(i);
+                if (!k || k.startsWith('enet_')) continue;
+                var val = localStorage.getItem(k);
+                if (!val || !val.startsWith('{')) continue;
+                var lk = k.toLowerCase();
+                if (!lk.includes('auth') && !lk.includes('token') && !lk.includes('user')) continue;
+                try {
+                    var obj = JSON.parse(val);
+                    var touched = false;
+                    ['accessToken', 'access_token', 'token'].forEach(function (f) {
+                        if (Object.prototype.hasOwnProperty.call(obj, f) && typeof obj[f] === 'string') {
+                            obj[f] = accessToken;
+                            touched = true;
+                        }
+                    });
+                    if (refreshToken && Object.prototype.hasOwnProperty.call(obj, 'refreshToken')) {
+                        obj.refreshToken = refreshToken;
+                        touched = true;
+                    }
+                    if (touched) localStorage.setItem(k, JSON.stringify(obj));
+                } catch (_) {}
+            }
+        } catch (_) {}
+    }
+
+    async function trySilentTokenRefresh(triggerReason) {
+        if (!config.autoLogin) return false;
+        var now = Date.now();
+        if (isRefreshingToken || now - lastRefreshAttemptAt < 10000) return false;
+        var cache = readAuthCacheFromBrowser();
+        if (!cache.refreshToken) return false;
+
+        isRefreshingToken = true;
+        lastRefreshAttemptAt = now;
+        console.log('[enetHelper] 正在尝试使用缓存 refreshToken 静默续期 (触发:', triggerReason, ')...');
+
+        var refreshUrls = [
+            '/admin-api/system/auth/refresh-token?refreshToken=' + encodeURIComponent(cache.refreshToken),
+            '/app-api/system/auth/refresh-token?refreshToken=' + encodeURIComponent(cache.refreshToken),
+            '/admin-api/auth/refresh-token?refreshToken=' + encodeURIComponent(cache.refreshToken),
+            '/app-api/auth/refresh-token?refreshToken=' + encodeURIComponent(cache.refreshToken)
+        ];
+
+        for (var i = 0; i < refreshUrls.length; i++) {
+            try {
+                var res = await fetch(refreshUrls[i], {
+                    method: 'POST',
+                    headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'tenant-id': '1' },
+                    credentials: 'same-origin'
+                });
+                if (!res.ok) continue;
+                var json = await res.json().catch(function () { return null; });
+                var d = json && (json.data || json);
+                var newAccess = d && (d.accessToken || d.access_token || d.token);
+                if (newAccess) {
+                    var newRefresh = d.refreshToken || d.refresh_token || cache.refreshToken;
+                    if (window._enetSaveAuthPayload) window._enetSaveAuthPayload(json);
+                    writeTokenBackToPlatformStorage(newAccess, newRefresh);
+                    isRefreshingToken = false;
+                    showStatus('✅ 已通过本地缓存无感恢复登录！');
+                    console.log('[enetHelper] 静默续期登录成功！');
+                    return true;
+                }
+            } catch (_) {}
+        }
+
+        isRefreshingToken = false;
+        return false;
+    }
+    window._enetTrySilentRefresh = trySilentTokenRefresh;
+
+    function setNativeInputValue(input, value) {
+        if (!input) return;
+        try {
+            var setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+            if (setter) setter.call(input, value);
+            else input.value = value;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+        } catch (_) {
+            input.value = value;
+        }
+    }
+
+    function findLoginFormElements() {
+        var pwdInput = document.querySelector('input[type="password"]');
+        if (!pwdInput) return null;
+        var form = pwdInput.closest('form') || document;
+        var userInputs = Array.from(form.querySelectorAll('input[type="text"], input[type="tel"], input[type="email"], input:not([type])')).filter(function (inp) {
+            if (inp === pwdInput) return false;
+            var ph = (inp.getAttribute('placeholder') || '').toLowerCase();
+            var name = (inp.getAttribute('name') || '').toLowerCase();
+            if (/验证码|captcha|sms|code/.test(ph + name)) return false;
+            return inp.offsetParent !== null;
+        });
+        var userInput = userInputs[0] || null;
+        var submitBtn = form.querySelector('button[type="submit"]') || Array.from(form.querySelectorAll('button')).find(function (b) {
+            var t = (b.innerText || '').trim();
+            return /^(登录|立即登录|登\s*录|sign\s*in|login)$/i.test(t);
+        }) || null;
+        var agreeCheckbox = form.querySelector('input[type="checkbox"]');
+        var hasCaptcha = Boolean(form.querySelector('[class*="captcha"], [class*="verify"], img[src*="captcha"], input[placeholder*="验证码"]'));
+        return { userInput: userInput, pwdInput: pwdInput, submitBtn: submitBtn, agreeCheckbox: agreeCheckbox, hasCaptcha: hasCaptcha, form: form };
+    }
+
+    function bindLoginCredentialCapture(formEls) {
+        if (!formEls || loginListenerBound || !config.autoLogin) return;
+        loginListenerBound = true;
+
+        var saveCurrentCreds = function () {
+            try {
+                var u = (formEls.userInput && formEls.userInput.value || '').trim();
+                var p = (formEls.pwdInput && formEls.pwdInput.value) || '';
+                if (u && p) {
+                    localStorage.setItem('enet_login_creds', JSON.stringify({
+                        username: u,
+                        password: p,
+                        savedAt: Date.now()
+                    }));
+                    console.log('[enetHelper] 已在本机缓存登录账号，下次可自动登录');
+                }
+            } catch (_) {}
+        };
+
+        if (formEls.submitBtn) {
+            formEls.submitBtn.addEventListener('click', saveCurrentCreds, true);
+        }
+        if (formEls.form && typeof formEls.form.addEventListener === 'function' && formEls.form !== document) {
+            formEls.form.addEventListener('submit', saveCurrentCreds, true);
+        }
+    }
+
+    function clearLoginCache() {
+        try {
+            localStorage.removeItem('enet_login_creds');
+            localStorage.removeItem('enet_auth_cache');
+            localStorage.removeItem('enet_auth_token');
+            localStorage.removeItem('enet_refresh_token');
+            window._enetAuthToken = '';
+            showStatus('已清除本机自动登录缓存');
+        } catch (_) {}
+    }
+
+    // =========================================================================
     // 3. 业务调度：详情页与播放页独立逻辑
     // =========================================================================
     var isNavigating = false;
+    window._enetIsNavigating = false;
+
+    function markNavigating(val) {
+        isNavigating = Boolean(val);
+        window._enetIsNavigating = Boolean(val);
+    }
 
     function getQueryParam(name) {
         var match = window.location.search.match(new RegExp('[?&]' + name + '=([^&]*)'));
@@ -717,20 +1269,85 @@
     var autoJumpScheduled = false;
 
     function handleLoginPage() {
-        var token = window._enetAuthToken || localStorage.getItem('token') || localStorage.getItem('enet_auth_token') || sessionStorage.getItem('token');
-        var isFormPresent = document.querySelector('input[type="password"], button[type="submit"]');
+        var formEls = findLoginFormElements();
+        var cache = readAuthCacheFromBrowser();
+        var hasValidToken = Boolean(cache.accessToken) && !isJwtExpired(cache.accessToken);
+        var lastWatchUrl = localStorage.getItem('enet_last_watch_url');
+        var target = lastWatchUrl || ('/courses/detail/?id=' + DEFAULT_TOPIC_ID);
 
-        // 如果已登录或表单已被隐藏/消失
-        if (token || !isFormPresent) {
-            var lastWatchUrl = localStorage.getItem('enet_last_watch_url');
-            var target = lastWatchUrl || ('/courses/detail/?id=' + DEFAULT_TOPIC_ID);
-            showStatus('已检测到登录，正在自动直达播放页面...');
-            if (!isNavigating) {
-                isNavigating = true;
+        // 绑定本机缓存捕获，便于后续自动登录
+        if (formEls) bindLoginCredentialCapture(formEls);
+
+        // 情况 A：缓存中仍有有效未过期 Token，或登录表单已经消失 -> 直接跳转播放页
+        if (hasValidToken || !formEls) {
+            if (hasValidToken) {
+                writeTokenBackToPlatformStorage(cache.accessToken, cache.refreshToken);
+            }
+            showStatus('已检测到有效登录缓存，正在直达播放页面...');
+            if (!isNavigating && config.autoJumpPlay) {
+                markNavigating(true);
                 setTimeout(function () {
                     window.location.replace(target);
                 }, 600);
             }
+            return;
+        }
+
+        if (!config.autoLogin) {
+            showStatus('自动登录已关闭，请手动登录');
+            return;
+        }
+
+        // 情况 B：Token 已失效，优先尝试用缓存 refreshToken 无感续期登录
+        if (cache.refreshToken && !isRefreshingToken && Date.now() - lastRefreshAttemptAt >= 10000) {
+            showStatus('检测到缓存凭证，正在无感续期登录…');
+            trySilentTokenRefresh('login-page').then(function (ok) {
+                if (ok && !isNavigating) {
+                    markNavigating(true);
+                    setTimeout(function () {
+                        window.location.replace(target);
+                    }, 500);
+                }
+            });
+            return;
+        }
+
+        // 情况 C：使用本机缓存的账号密码或浏览器自动填充值自动登录
+        if (loginSubmitAttempts >= 2) {
+            showStatus('自动登录已达上限(2次)，请手动检查或完成验证码');
+            return;
+        }
+
+        var creds = null;
+        try { creds = JSON.parse(localStorage.getItem('enet_login_creds') || 'null'); } catch (_) {}
+
+        var uVal = (formEls.userInput && formEls.userInput.value || '').trim();
+        var pVal = (formEls.pwdInput && formEls.pwdInput.value) || '';
+
+        if ((!uVal || !pVal) && creds && creds.username && creds.password) {
+            if (formEls.userInput && !uVal) setNativeInputValue(formEls.userInput, creds.username);
+            if (formEls.pwdInput && !pVal) setNativeInputValue(formEls.pwdInput, creds.password);
+            uVal = creds.username;
+            pVal = creds.password;
+        }
+
+        if (uVal && pVal) {
+            if (formEls.agreeCheckbox && !formEls.agreeCheckbox.checked) {
+                try { formEls.agreeCheckbox.click(); } catch (_) {}
+            }
+            if (formEls.hasCaptcha) {
+                showStatus('已自动填充缓存账号，请手动完成验证码后登录');
+                return;
+            }
+            if (formEls.submitBtn && !formEls.submitBtn.disabled) {
+                loginSubmitAttempts++;
+                showStatus('正在使用本机缓存自动登录 (第 ' + loginSubmitAttempts + ' 次)…');
+                setTimeout(function () {
+                    try { formEls.submitBtn.click(); } catch (_) {}
+                }, 600);
+            }
+        } else {
+            showStatus('等待首次手动登录 (登录后将自动缓存免重复登录)');
         }
     }
 
@@ -860,7 +1477,7 @@
                 } else {
                     clearInterval(countdownInterval);
                     if (!isNavigating) {
-                        isNavigating = true;
+                        markNavigating(true);
                         showStatus('正在自动进入课程: ' + targetCourse.title);
                         console.log("[enetHelper] 智能扫描选中未完成课程，自动跳转进入: ", targetCourse);
                         window.location.href = targetCourse.href;
@@ -1000,7 +1617,7 @@
                         autoJumpScheduled = false;
                         return;
                     }
-                    isNavigating = true;
+                    markNavigating(true);
                     window.location.href = '/courses/watch?courseId=' + encodeURIComponent(targetCourse.id) + '&topicId=' + encodeURIComponent(topicId);
                 }, 800);
             }
@@ -1153,7 +1770,7 @@
         }
 
         if ((videoPercent >= 99.2 || video.ended) && config.autoNext && !isNavigating) {
-            isNavigating = true;
+            markNavigating(true);
             console.log("[enetHelper] 视频已播放完毕，准备自动进入下一节或下一课...");
             handleLessonEnding(video, currentIndex, lessonButtons, topicId, courseId);
         }
@@ -1192,7 +1809,7 @@
                     nextBtn.click();
 
                     setTimeout(function () {
-                        isNavigating = false;
+                        markNavigating(false);
                         var v = document.querySelector('video');
                         if (v) {
                             applyVideoMute(v);
@@ -1212,13 +1829,13 @@
     function handleCrossCourseNext(topicId, currentCourseId) {
         if (!config.crossCourse) {
             showStatus('本课程已全部学完 (跨课连播已关闭)');
-            isNavigating = false;
+            markNavigating(false);
             return;
         }
 
         if (!topicId) {
             showStatus('本课程已学完，未检测到专题编号，无法自动跨课');
-            isNavigating = false;
+            markNavigating(false);
             return;
         }
 
@@ -1254,7 +1871,7 @@
             }, 3000);
         } else {
             showStatus('🏆 恭喜！本专题全部 ' + courses.length + ' 门课程已全部学完！');
-            isNavigating = false;
+            markNavigating(false);
             setTimeout(function () {
                 alert('【恭喜】本专题全部课程已全部学满！正在返回专题详情页…');
                 window.location.href = '/courses/detail/?id=future-teacher-topic-' + encodeURIComponent(topicId);
@@ -1288,7 +1905,7 @@
                     <div id="hud-drag-handle" style="margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; cursor: grab;" title="按住拖拽移动面板">
                         <div style="display: flex; align-items: center; gap: 6px;">
                             <span style="font-weight: 800; font-size: 13px; color: #0284c7; letter-spacing: -0.2px;">高校网培助手</span>
-                            <span style="font-size: 10px; background: #e0f2fe; color: #0369a1; padding: 1px 5px; border-radius: 4px; font-weight: 600;">V1.4</span>
+                            <span style="font-size: 10px; background: #e0f2fe; color: #0369a1; padding: 1px 5px; border-radius: 4px; font-weight: 600;">V1.6</span>
                         </div>
                         <div style="display: flex; gap: 5px; align-items: center;">
                             <button id="btn-master-toggle" style="padding: 2px 8px; border-radius: 5px; font-size: 11px; cursor: pointer; border: none; background: ${config.enabled ? '#0284c7' : '#94a3b8'}; color: #fff; font-weight: 600;">
@@ -1360,6 +1977,16 @@
                         </button>
                         <button id="btn-toggle-autojump" style="flex: 1.1; padding: 5px 2px; font-size: 10px; border: 1px solid #cbd5e1; border-radius: 5px; cursor: pointer; background: ${config.autoJumpPlay ? '#e0f2fe' : '#f8fafc'}; color: ${config.autoJumpPlay ? '#0369a1' : '#64748b'}; font-weight: 600;" title="打开任意课程列表或登录页自动秒跳入播放页">
                             开页直达: ${config.autoJumpPlay ? '开' : '关'}
+                        </button>
+                    </div>
+
+                    <!-- 开关控制行 1.5 (缓存自动登录 / 清除登录缓存) -->
+                    <div style="display: flex; gap: 4px; margin-bottom: 5px;">
+                        <button id="btn-toggle-autologin" style="flex: 1.4; padding: 5px 4px; font-size: 10px; border: 1px solid #cbd5e1; border-radius: 5px; cursor: pointer; background: ${config.autoLogin ? '#dcfce7' : '#f8fafc'}; color: ${config.autoLogin ? '#15803d' : '#64748b'}; font-weight: 600;" title="根据网页缓存的 Token/refreshToken 或账号自动登录，免每次重复登录">
+                            自动登录: ${config.autoLogin ? '开' : '关'}
+                        </button>
+                        <button id="btn-clear-login-cache" style="flex: 1; padding: 5px 4px; font-size: 10px; border: 1px solid #fed7aa; border-radius: 5px; cursor: pointer; background: #fff7ed; color: #c2410c; font-weight: 600;" title="清除本机保存的自动登录缓存与账号">
+                            清登录缓存
                         </button>
                     </div>
 
@@ -1564,6 +2191,25 @@
             };
         }
 
+        var btnAutoLogin = document.getElementById('btn-toggle-autologin');
+        if (btnAutoLogin) {
+            btnAutoLogin.onclick = function () {
+                config.autoLogin = !config.autoLogin;
+                localStorage.setItem('enet_auto_login', String(config.autoLogin));
+                btnAutoLogin.innerText = '自动登录: ' + (config.autoLogin ? '开' : '关');
+                btnAutoLogin.style.background = config.autoLogin ? '#dcfce7' : '#f8fafc';
+                btnAutoLogin.style.color = config.autoLogin ? '#15803d' : '#64748b';
+                showStatus(config.autoLogin ? '已开启基于网页缓存的自动登录' : '已关闭自动登录');
+            };
+        }
+
+        var btnClearLogin = document.getElementById('btn-clear-login-cache');
+        if (btnClearLogin) {
+            btnClearLogin.onclick = function () {
+                clearLoginCache();
+            };
+        }
+
         var btnMute = document.getElementById('btn-toggle-mute');
         btnMute.onclick = function () {
             config.autoMute = !config.autoMute;
@@ -1679,6 +2325,7 @@
             statusEl.title = text;
         }
     }
+    window._enetShowStatus = showStatus;
 
     function updateUI(videoPercent, platformProgress, title, badgeText) {
         var nameEl = document.getElementById('hud-course-name');

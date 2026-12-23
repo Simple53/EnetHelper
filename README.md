@@ -2,7 +2,7 @@
 
 <div align="center">
 
-[![Version](https://img.shields.io/badge/Version-V1.5.0-blue.svg)](https://github.com/Simple53/EnetHelper)
+[![Version](https://img.shields.io/badge/Version-V1.6.0-blue.svg)](https://github.com/Simple53/EnetHelper)
 [![Platform](https://img.shields.io/badge/Platform-Tampermonkey%20%7C%20Violentmonkey-green.svg)](https://www.tampermonkey.net/)
 [![Target](https://img.shields.io/badge/Target-aigc.enetedu.com-orange.svg)](https://aigc.enetedu.com/)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
@@ -110,6 +110,7 @@
 | :--- | :---: | :--- |
 | **接管开关** | `开启` | 总控开关，关闭后恢复平台原生播放与暂停行为 |
 | **开页直达** | `开启` | 打开网站/登录页/课程中心时自动跳转至未完成课程播放页 |
+| **自动登录** | `开启` | 根据本机缓存的 Token/refreshToken 无感续期或自动填充缓存账号登录（含验证码停手提示与一键清除缓存） |
 | **小节连播** | `开启` | 当前小节播完后自动切换至本课下一讲 |
 | **跨课连播** | `开启` | 本课全部小节播完后自动进入专题内下一门未完成课程 |
 | **静音播放** | `开启` | 开启极微音量保活静音，物理无声且不被内核挂起 |
@@ -155,6 +156,7 @@ flowchart TD
 
 ## 📝 更新日志
 
+- **V1.6.0**：彻底修复「卡顿、连续播放同一秒死循环」问题（修复 `applyVideoMute`/`setupMediaSession` 作用域 `ReferenceError`、新增 15s 刷新冷却与同秒重试前跳 `+2s`/3 次上限保护、三级智能卡顿无损软唤醒）；新增网页黄色警告弹窗识别与安全避让（禁主动 seek / 倍速回退 `1.0x` / 过期自动续期）；收紧弹窗自动点击范围杜绝误点页面普通按钮；新增基于网页缓存的三层自动登录与无感 `refreshToken` 续期（含 HUD 开关与一键清除登录缓存）。
 - **V1.5.0**：新增未选修课程一键批量解锁；新增全课高清视频批量下载管理器（支持 Aria2/Windows `.bat` 离线断点续传脚本包、MP4 直链清单、浏览器串行排队）；优化大纲逐字稿体积提示。
 - **V1.4.1**：新增 `/courses/` 课程中心多课程深度扫描与自动选课跳转看板。
 - **V1.4.0**：升级原生极微音量保活与双阶自动播放破局，接入 MediaSession 接管与防作弊弹窗自动消除；新增打开网页/登录页秒进播放页。
